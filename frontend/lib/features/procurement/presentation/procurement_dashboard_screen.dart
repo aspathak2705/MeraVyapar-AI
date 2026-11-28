@@ -8,6 +8,7 @@ import '../domain/procurement_models.dart';
 import '../domain/quotation_comparison_engine.dart';
 import '../domain/negotiation_intelligence_engine.dart';
 import '../domain/procurement_voice_assistant.dart';
+import '../domain/procurement_learning_engine.dart';
 
 class ProcurementDashboardScreen extends ConsumerStatefulWidget {
   final String merchantId;
@@ -54,6 +55,13 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
                 onPressed: widget.onBack,
               )
             : null,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.tune_rounded),
+            tooltip: 'Local Procurement Learning',
+            onPressed: () => _showLearningPreferencesDialog(context, repo),
+          ),
+        ],
         bottom: TabBar(
           controller: _tabController,
           isScrollable: true,
@@ -110,12 +118,12 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
                   const SizedBox(height: 12),
                   const Text('No purchase requests recorded yet', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
                   const SizedBox(height: 6),
-                  const Text('Tap "New Action" or speak your requirement (e.g., "500 kg SS304 sheets").', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)),
+                  const Text('Create a purchase request with exact specifications (e.g., 500 kg SS304 sheets).', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)),
                   const SizedBox(height: 16),
                   FilledButton.icon(
-                    icon: const Icon(Icons.mic_rounded),
-                    label: const Text('Voice / Natural Requirement'),
-                    onPressed: () => _showVoiceRequirementDialog(context, repo),
+                    icon: const Icon(Icons.add_task_rounded),
+                    label: const Text('Create Purchase Request'),
+                    onPressed: () => _showCreateRequirementDialog(context, repo),
                   ),
                 ],
               ),
@@ -216,12 +224,17 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
                   future: repo.getSupplierMemoriesForQuotes(merchantId: widget.merchantId, quotes: quotes),
                   builder: (context, memorySnapshot) {
                     final memories = memorySnapshot.data ?? {};
-                    final comparison = QuotationComparisonEngine.compare(
-                      quotes,
-                      requiredSpecification: req.gradeSpec,
-                      requiredUnit: req.unit,
-                      supplierMemories: memories,
-                    );
+                    return FutureBuilder<ProcurementLearningPreferenceModel>(
+                      future: repo.getLearningPreferences(merchantId: widget.merchantId),
+                      builder: (context, prefsSnapshot) {
+                        final learningPrefs = prefsSnapshot.data;
+                        final comparison = QuotationComparisonEngine.compare(
+                          quotes,
+                          requiredSpecification: req.gradeSpec,
+                          requiredUnit: req.unit,
+                          supplierMemories: memories,
+                          learningPreferences: learningPrefs,
+                        );
 
                     return Card(
                       margin: const EdgeInsets.only(bottom: 16),
@@ -386,6 +399,8 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
                           ],
                         ),
                       ),
+                    );
+                      },
                     );
                   },
                 );
@@ -688,17 +703,26 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: const Icon(Icons.mic_rounded, color: Colors.purple),
-                title: const Text('Voice / Natural Requirement', style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: const Text('Speak requirement with interactive specification clarification'),
+                leading: const Icon(Icons.note_alt_outlined, color: Colors.purple),
+                title: const Text('Add Purchase Request (Note / Clarification)', style: TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: const Text('Enter requirement text with interactive specification validation'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _showVoiceRequirementDialog(context, repo);
+                  _showCreateRequirementDialog(context, repo);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.psychology_outlined, color: Colors.indigo),
+                title: const Text('Procurement Learning Preferences'),
+                subtitle: const Text('Inspect multi-attribute weights learned from outcomes'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showLearningPreferencesDialog(context, repo);
                 },
               ),
               ListTile(
                 leading: const Icon(Icons.inventory_2_outlined),
-                title: const Text('Add Purchase Request (Manual)'),
+                title: const Text('Add Purchase Request (Manual Fields)'),
                 onTap: () {
                   Navigator.pop(ctx);
                   _showCreateRequestDialog(context, repo);
@@ -727,10 +751,10 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
     );
   }
 
-  // 1. Voice-Based Purchase Requirement with Specification Clarification
-  void _showVoiceRequirementDialog(BuildContext context, LocalProcurementRepository repo) {
-    final speechCtrl = TextEditingController(text: 'Mujhe 500 kg stainless steel 304 sheets chahiye, next week tak delivery chahiye');
-    ParsedRequirementDraft draft = ProcurementVoiceAssistant.parseRequirement(speechCtrl.text);
+  // 1. Text-Based Purchase Requirement with Specification Clarification
+  void _showCreateRequirementDialog(BuildContext context, LocalProcurementRepository repo) {
+    final noteCtrl = TextEditingController(text: '500 kg stainless steel 304 sheets, delivery within 7 days');
+    ParsedRequirementDraft draft = ProcurementRequirementParser.parseRequirement(noteCtrl.text);
 
     showDialog(
       context: context,
@@ -739,9 +763,9 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
           return AlertDialog(
             title: const Row(
               children: [
-                Icon(Icons.mic_rounded, color: Colors.purple),
+                Icon(Icons.note_alt_outlined, color: Colors.purple),
                 SizedBox(width: 8),
-                Text('Voice Purchase Requirement'),
+                Text('Purchase Requirement Note'),
               ],
             ),
             content: SingleChildScrollView(
@@ -749,15 +773,18 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Spoken / Natural Input:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                  const Text('Requirement Text / Note:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                   const SizedBox(height: 4),
                   TextField(
-                    controller: speechCtrl,
+                    controller: noteCtrl,
                     maxLines: 2,
-                    decoration: const InputDecoration(border: OutlineInputBorder()),
+                    decoration: const InputDecoration(
+                      hintText: 'e.g. 500 kg SS304 sheets, next week delivery',
+                      border: OutlineInputBorder(),
+                    ),
                     onChanged: (val) {
                       setDialogState(() {
-                        draft = ProcurementVoiceAssistant.parseRequirement(val);
+                        draft = ProcurementRequirementParser.parseRequirement(val);
                       });
                     },
                   ),
@@ -772,7 +799,7 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
                   if (draft.deliveryTimeline != null) Text('• Timeline: ${draft.deliveryTimeline}'),
                   const SizedBox(height: 12),
 
-                  // Specification Clarification Step (4.2 Acceptance Criteria)
+                  // Specification Clarification Step
                   if (!draft.isReadyForConfirmation && draft.clarificationQuestion != null) ...[
                     Container(
                       padding: const EdgeInsets.all(10),
@@ -802,8 +829,8 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
                                   label: const Text('Add 2mm (8x4 ft)', style: TextStyle(fontSize: 11)),
                                   onPressed: () {
                                     setDialogState(() {
-                                      speechCtrl.text += ' 2mm 8x4 ft';
-                                      draft = ProcurementVoiceAssistant.parseRequirement(speechCtrl.text);
+                                      noteCtrl.text += ' 2mm 8x4 ft';
+                                      draft = ProcurementRequirementParser.parseRequirement(noteCtrl.text);
                                     });
                                   },
                                 ),
@@ -838,6 +865,80 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
               ),
             ],
           );
+        },
+      ),
+    );
+  }
+
+  // 1b. Procurement Learning Preferences Dialog
+  void _showLearningPreferencesDialog(BuildContext context, LocalProcurementRepository repo) async {
+    final prefs = await repo.getLearningPreferences(merchantId: widget.merchantId);
+    if (!mounted) return;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.tune_rounded, color: Colors.purple),
+                SizedBox(width: 8),
+                Text('Procurement Learning'),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Enable Local Learning', style: TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: const Text('Adapts multi-attribute weights from verified outcomes and choices', style: TextStyle(fontSize: 12)),
+                    value: prefs.learningEnabled,
+                    onChanged: (val) async {
+                      final updated = prefs.copyWith(learningEnabled: val);
+                      await repo.updateLearningPreferences(preferences: updated);
+                      setDialogState(() {});
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                  const Divider(height: 20),
+                  const Text('Current Learned Trade-Off Weights:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  Text('• Landed Cost Weight: ${(prefs.priceWeight * 100).toInt()}%'),
+                  Text('• Supplier Reliability Weight: ${(prefs.reliabilityWeight * 100).toInt()}%'),
+                  Text('• Delivery Lead-Time Weight: ${(prefs.leadTimeWeight * 100).toInt()}%'),
+                  const SizedBox(height: 12),
+                  const Text('Learning Track Record:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 4),
+                  Text('• Verified Completed Outcomes Learned: ${prefs.totalCompletedOutcomesLearned}'),
+                  Text('• Merchant Recommendation Overrides: ${prefs.totalRecommendationOverrides}'),
+                  const SizedBox(height: 12),
+                  const Text('Model-free on-device learning. Zero cloud transmission. Zero synthetic data.', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () async {
+                  await repo.resetLearningPreferences(merchantId: widget.merchantId);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (mounted) setState(() {});
+                },
+                child: const Text('Reset Weights', style: TextStyle(color: Colors.red)),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Done'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
         },
       ),
     );
@@ -1130,11 +1231,34 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
               FilledButton(
                 onPressed: () async {
-                  await repo.approveQuotationAndCreateObligation(
+                  final ob = await repo.approveQuotationAndCreateObligation(
                     quotationId: quote.id,
                     merchantId: widget.merchantId,
                     paymentDueDate: dueDate,
                   );
+                  if (quote.purchaseRequestId != null) {
+                    final allQuotes = await repo.getQuotations(
+                      merchantId: widget.merchantId,
+                      purchaseRequestId: quote.purchaseRequestId,
+                    );
+                    final memories = await repo.getSupplierMemoriesForQuotes(
+                      merchantId: widget.merchantId,
+                      quotes: allQuotes,
+                    );
+                    final comparison = QuotationComparisonEngine.compare(
+                      allQuotes,
+                      supplierMemories: memories,
+                    );
+                    await repo.recordLearningDecision(
+                      merchantId: widget.merchantId,
+                      purchaseRequestId: quote.purchaseRequestId!,
+                      recommendedQuotationId: comparison.recommendedQuotationId ?? quote.id,
+                      selectedQuotationId: quote.id,
+                      purchaseOrderId: ob.purchaseOrderId,
+                      allQuotes: allQuotes,
+                      supplierMemories: memories,
+                    );
+                  }
                   if (ctx.mounted) Navigator.pop(ctx);
                   if (mounted) setState(() {});
                 },

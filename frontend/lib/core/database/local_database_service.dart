@@ -62,8 +62,8 @@ class LocalDatabaseService {
         : 0;
 
     if (currentDbVersion == 0) {
-      // Fresh install: execute full V7 schema atomically
-      for (final sql in LocalDatabaseSchema.createStatementsV7) {
+      // Fresh install: execute full V8 schema atomically
+      for (final sql in LocalDatabaseSchema.createStatementsV8) {
         await _activeDriver!.execute(sql);
       }
       await _activeDriver!.execute('PRAGMA user_version = ${LocalDatabaseSchema.version};');
@@ -102,6 +102,15 @@ class LocalDatabaseService {
             await txn.execute(sql);
           }
           await txn.execute('PRAGMA user_version = 7;');
+        });
+      }
+      if (currentDbVersion < 8) {
+        // Upgrade to V8 (local procurement learning and preferences)
+        await _activeDriver!.transaction((txn) async {
+          for (final sql in LocalDatabaseSchema.procurementLearningStatementsV8) {
+            await txn.execute(sql);
+          }
+          await txn.execute('PRAGMA user_version = 8;');
         });
       }
     }

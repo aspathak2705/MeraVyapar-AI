@@ -3,6 +3,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/database/local_database_service.dart';
 import '../../../core/database/local_database_schema.dart';
 import '../domain/procurement_models.dart';
+import '../domain/procurement_learning_engine.dart';
 
 final localProcurementRepositoryProvider = Provider((ref) => LocalProcurementRepository());
 
@@ -503,6 +504,137 @@ class LocalProcurementRepository {
         merchantId,
       ],
     );
+
+    // Update learning records if linked to this PO
+    await driver.execute(
+      '''
+      UPDATE ${LocalDatabaseSchema.tableProcurementLearningRecords}
+      SET actual_outcome_status = ?, updated_at = ?
+      WHERE purchase_order_id = ? AND merchant_id = ?
+      ''',
+      [
+        '$deliveryStatus|$qualityStatus',
+        now.toIso8601String(),
+        purchaseOrderId,
+        merchantId,
+      ],
+    );
+
+    // Adapt local learning weights based on verified completed outcome
+    final currentPrefs = await getLearningPreferences(merchantId: merchantId);
+    final adapted = ProcurementLearningEngine.adaptFromOutcome(
+      current: currentPrefs,
+      deliveryStatus: deliveryStatus,
+      qualityStatus: qualityStatus,
+    );
+    await updateLearningPreferences(preferences: adapted);
+  }
+
+  // -------------------------------------------------------------
+  // Local Procurement Learning & Feedback (Phase 2 & 3)
+  // -------------------------------------------------------------
+  Future<ProcurementLearningPreferenceModel> getLearningPreferences({required String merchantId}) async {
+    final driver = _dbService.driver;
+    if (driver == null) throw StateError('Local database driver not initialized');
+
+    final rows = await driver.query(
+      '''
+      SELECT * FROM ${LocalDatabaseSchema.tableProcurementLearningPreferences}
+      WHERE merchant_id = ?
+      ''',
+      [merchantId],
+    );
+    if (rows.isNotEmpty) {
+      return ProcurementLearningPreferenceModel.fromMap(rows.first);
+    }
+    return ProcurementLearningPreferenceModel.defaultForMerchant(merchantId);
+  }
+
+  Future<void> updateLearningPreferences({
+    required ProcurementLearningPreferenceModel preferences,
+  }) async {
+    final driver = _dbService.driver;
+    if (driver == null) throw StateError('Local database driver not initialized');
+
+    await driver.execute(
+      '''
+      INSERT OR REPLACE INTO ${LocalDatabaseSchema.tableProcurementLearningPreferences} (
+        merchant_id, learning_enabled, price_weight, reliability_weight, lead_time_weight,
+        total_completed_outcomes_learned, total_recommendation_overrides, last_updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ''',
+      [
+        preferences.merchantId,
+        preferences.learningEnabled ? 1 : 0,
+        preferences.priceWeight,
+        preferences.reliabilityWeight,
+        preferences.leadTimeWeight,
+        preferences.totalCompletedOutcomesLearned,
+        preferences.totalRecommendationOverrides,
+        preferences.lastUpdatedAt.toIso8601String(),
+      ],
+    );
+  }
+
+  Future<void> resetLearningPreferences({required String merchantId}) async {
+    final def = ProcurementLearningPreferenceModel.defaultForMerchant(merchantId);
+    await updateLearningPreferences(preferences: def);
+  }
+
+  Future<void> recordLearningDecision({
+    required String merchantId,
+    required String purchaseRequestId,
+    required String recommendedQuotationId,
+    required String selectedQuotationId,
+    String? overrideReason,
+    String? purchaseOrderId,
+    required List<SupplierQuotationModel> allQuotes,
+    Map<String, SupplierMemoryModel>? supplierMemories,
+  }) async {
+    final driver = _dbService.driver;
+    if (driver == null) throw StateError('Local database driver not initialized');
+
+    final isOverride = recommendedQuotationId != selectedQuotationId;
+    final id = const Uuid().v4();
+    final now = DateTime.now().toUtc();
+
+    await driver.execute(
+      '''
+      INSERT INTO ${LocalDatabaseSchema.tableProcurementLearningRecords} (
+        id, merchant_id, purchase_request_id, recommended_quotation_id, selected_quotation_id,
+        is_override, override_reason, purchase_order_id, actual_outcome_status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ''',
+      [
+        id,
+        merchantId,
+        purchaseRequestId,
+        recommendedQuotationId,
+        selectedQuotationId,
+        isOverride ? 1 : 0,
+        overrideReason,
+        purchaseOrderId,
+        null,
+        now.toIso8601String(),
+        now.toIso8601String(),
+      ],
+    );
+
+    // If override occurred, adapt preferences
+    if (isOverride) {
+      final currentPrefs = await getLearningPreferences(merchantId: merchantId);
+      final recQuote = allQuotes.firstWhere((q) => q.id == recommendedQuotationId, orElse: () => allQuotes.first);
+      final selQuote = allQuotes.firstWhere((q) => q.id == selectedQuotationId, orElse: () => allQuotes.first);
+      final selMem = supplierMemories?[selQuote.supplierId];
+
+      final adapted = ProcurementLearningEngine.adaptFromMerchantDecision(
+        current: currentPrefs,
+        recommendedQuote: recQuote,
+        selectedQuote: selQuote,
+        selectedMemory: selMem,
+      );
+      await updateLearningPreferences(preferences: adapted);
+    }
   }
 
   // -------------------------------------------------------------

@@ -113,22 +113,7 @@ class _PermissionSettingsScreenState extends State<PermissionSettingsScreen> {
                     ),
                     const SizedBox(height: 12),
 
-                    // 1. Microphone Access
-                    _buildPermissionTile(
-                      icon: Icons.mic_rounded,
-                      title: 'Microphone (Voice Assistant)',
-                      description: 'Used for Hindi, Marathi, and English voice commands to record credit entries. Audio is never recorded in the background.',
-                      status: _statuses['RECORD_AUDIO'] ?? PermissionLifecycleStatus.notRequested,
-                      onRequest: () async {
-                        await _capture.requestFeaturePermission('RECORD_AUDIO');
-                        await _refreshStatuses();
-                      },
-                      onOpenSettings: () => _capture.openAppSettings(),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    // 2. Financial Notification Listener
+                    // 1. Financial Notification Listener
                     _buildPermissionTile(
                       icon: Icons.notifications_active_outlined,
                       title: 'Notification Access (Payment Capture)',

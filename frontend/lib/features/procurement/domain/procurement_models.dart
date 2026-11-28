@@ -1,16 +1,3 @@
-/// Supported Procurement Voice Intents
-enum ProcurementVoiceIntent {
-  createPurchaseRequest,
-  addSupplier,
-  captureSupplierQuotation,
-  compareSupplierQuotes,
-  querySupplierHistory,
-  queryUpcomingSupplierPayments,
-  generateNegotiationDraft,
-  recordPurchaseOutcome,
-  unknown,
-}
-
 class OverflowException implements Exception {
   final String message;
   const OverflowException(this.message);
@@ -496,4 +483,145 @@ class SupplierMemoryModel {
       totalOrdersCompleted > 0 ? (onTimeDeliveries / totalOrdersCompleted) * 100.0 : 0.0;
 
   bool get hasQualityIssues => defectIncidents > 0;
+}
+
+/// Model-free procurement learning preferences and weights.
+/// Governs deterministic multi-attribute scoring and adapts based on verified outcomes.
+class ProcurementLearningPreferenceModel {
+  final String merchantId;
+  final bool learningEnabled;
+  final double priceWeight;
+  final double reliabilityWeight;
+  final double leadTimeWeight;
+  final int totalCompletedOutcomesLearned;
+  final int totalRecommendationOverrides;
+  final DateTime lastUpdatedAt;
+
+  const ProcurementLearningPreferenceModel({
+    required this.merchantId,
+    this.learningEnabled = true,
+    this.priceWeight = 0.50,
+    this.reliabilityWeight = 0.35,
+    this.leadTimeWeight = 0.15,
+    this.totalCompletedOutcomesLearned = 0,
+    this.totalRecommendationOverrides = 0,
+    required this.lastUpdatedAt,
+  });
+
+  factory ProcurementLearningPreferenceModel.defaultForMerchant(String merchantId) {
+    return ProcurementLearningPreferenceModel(
+      merchantId: merchantId,
+      learningEnabled: true,
+      priceWeight: 0.50,
+      reliabilityWeight: 0.35,
+      leadTimeWeight: 0.15,
+      totalCompletedOutcomesLearned: 0,
+      totalRecommendationOverrides: 0,
+      lastUpdatedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  factory ProcurementLearningPreferenceModel.fromMap(Map<String, dynamic> map) {
+    return ProcurementLearningPreferenceModel(
+      merchantId: map['merchant_id'] as String,
+      learningEnabled: (map['learning_enabled'] as int? ?? 1) == 1,
+      priceWeight: (map['price_weight'] as num?)?.toDouble() ?? 0.50,
+      reliabilityWeight: (map['reliability_weight'] as num?)?.toDouble() ?? 0.35,
+      leadTimeWeight: (map['lead_time_weight'] as num?)?.toDouble() ?? 0.15,
+      totalCompletedOutcomesLearned: (map['total_completed_outcomes_learned'] as int?) ?? 0,
+      totalRecommendationOverrides: (map['total_recommendation_overrides'] as int?) ?? 0,
+      lastUpdatedAt: DateTime.tryParse(map['last_updated_at'] as String? ?? '')?.toUtc() ?? DateTime.now().toUtc(),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'merchant_id': merchantId,
+        'learning_enabled': learningEnabled ? 1 : 0,
+        'price_weight': priceWeight,
+        'reliability_weight': reliabilityWeight,
+        'lead_time_weight': leadTimeWeight,
+        'total_completed_outcomes_learned': totalCompletedOutcomesLearned,
+        'total_recommendation_overrides': totalRecommendationOverrides,
+        'last_updated_at': lastUpdatedAt.toUtc().toIso8601String(),
+      };
+
+  ProcurementLearningPreferenceModel copyWith({
+    bool? learningEnabled,
+    double? priceWeight,
+    double? reliabilityWeight,
+    double? leadTimeWeight,
+    int? totalCompletedOutcomesLearned,
+    int? totalRecommendationOverrides,
+    DateTime? lastUpdatedAt,
+  }) {
+    return ProcurementLearningPreferenceModel(
+      merchantId: merchantId,
+      learningEnabled: learningEnabled ?? this.learningEnabled,
+      priceWeight: priceWeight ?? this.priceWeight,
+      reliabilityWeight: reliabilityWeight ?? this.reliabilityWeight,
+      leadTimeWeight: leadTimeWeight ?? this.leadTimeWeight,
+      totalCompletedOutcomesLearned: totalCompletedOutcomesLearned ?? this.totalCompletedOutcomesLearned,
+      totalRecommendationOverrides: totalRecommendationOverrides ?? this.totalRecommendationOverrides,
+      lastUpdatedAt: lastUpdatedAt ?? this.lastUpdatedAt,
+    );
+  }
+}
+
+/// Explicit record separating recommendation from merchant choice and actual outcome.
+class ProcurementLearningRecordModel {
+  final String id;
+  final String merchantId;
+  final String purchaseRequestId;
+  final String recommendedQuotationId;
+  final String selectedQuotationId;
+  final bool isOverride;
+  final String? overrideReason;
+  final String? purchaseOrderId;
+  final String? actualOutcomeStatus;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  const ProcurementLearningRecordModel({
+    required this.id,
+    required this.merchantId,
+    required this.purchaseRequestId,
+    required this.recommendedQuotationId,
+    required this.selectedQuotationId,
+    this.isOverride = false,
+    this.overrideReason,
+    this.purchaseOrderId,
+    this.actualOutcomeStatus,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  factory ProcurementLearningRecordModel.fromMap(Map<String, dynamic> map) {
+    return ProcurementLearningRecordModel(
+      id: map['id'] as String,
+      merchantId: map['merchant_id'] as String,
+      purchaseRequestId: map['purchase_request_id'] as String,
+      recommendedQuotationId: map['recommended_quotation_id'] as String,
+      selectedQuotationId: map['selected_quotation_id'] as String,
+      isOverride: (map['is_override'] as int? ?? 0) == 1,
+      overrideReason: map['override_reason'] as String?,
+      purchaseOrderId: map['purchase_order_id'] as String?,
+      actualOutcomeStatus: map['actual_outcome_status'] as String?,
+      createdAt: DateTime.tryParse(map['created_at'] as String? ?? '')?.toUtc() ?? DateTime.now().toUtc(),
+      updatedAt: DateTime.tryParse(map['updated_at'] as String? ?? '')?.toUtc() ?? DateTime.now().toUtc(),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'merchant_id': merchantId,
+        'purchase_request_id': purchaseRequestId,
+        'recommended_quotation_id': recommendedQuotationId,
+        'selected_quotation_id': selectedQuotationId,
+        'is_override': isOverride ? 1 : 0,
+        'override_reason': overrideReason,
+        'purchase_order_id': purchaseOrderId,
+        'actual_outcome_status': actualOutcomeStatus,
+        'created_at': createdAt.toUtc().toIso8601String(),
+        'updated_at': updatedAt.toUtc().toIso8601String(),
+      };
 }

@@ -197,7 +197,7 @@
   "quotationsAndComparison": "Quotations & Comparison",
   "supplierObligations": "Supplier Obligations",
   "noPurchaseRequestsYet": "No purchase requests yet",
-  "noPurchaseRequestsDesc": "Use voice or tap + to create a purchase request.",
+  "noPurchaseRequestsDesc": "Tap + or Create Request to record a purchase requirement.",
   "addEntry": "Add Entry",
   "actionCenterTitle": "Action Center",
   "noActionsPending": "No Pending Actions",

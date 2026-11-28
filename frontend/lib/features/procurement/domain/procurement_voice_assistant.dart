@@ -55,9 +55,9 @@ class ParsedRequirementDraft {
   }
 }
 
-/// Assistant that parses natural procurement speech (Hindi / English / Hinglish / Marathi)
-/// and triggers interactive specification clarification for missing critical attributes.
-class ProcurementVoiceAssistant {
+/// Deterministic on-device parser that extracts structured procurement parameters
+/// from merchant text notes (Hindi / English / Hinglish / Marathi) and validates specifications.
+class ProcurementRequirementParser {
   static ParsedRequirementDraft parseRequirement(String input) {
     final text = input.trim();
     final lower = text.toLowerCase();
@@ -181,3 +181,7 @@ class ProcurementVoiceAssistant {
     );
   }
 }
+
+/// Backward compatibility alias for requirement parser
+typedef ProcurementVoiceAssistant = ProcurementRequirementParser;
+

@@ -592,7 +592,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noPurchaseRequestsDesc =>
-      'Use voice or tap + to create a purchase request.';
+      'Tap + or Create Request to record a purchase requirement.';
 
   @override
   String get addEntry => 'Add Entry';

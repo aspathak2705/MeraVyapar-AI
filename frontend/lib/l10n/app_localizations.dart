@@ -1255,7 +1255,7 @@ abstract class AppLocalizations {
   /// No description provided for @noPurchaseRequestsDesc.
   ///
   /// In en, this message translates to:
-  /// **'Use voice or tap + to create a purchase request.'**
+  /// **'Tap + or Create Request to record a purchase requirement.'**
   String get noPurchaseRequestsDesc;
 
   /// No description provided for @addEntry.

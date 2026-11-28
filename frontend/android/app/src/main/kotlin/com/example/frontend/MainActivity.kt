@@ -22,7 +22,6 @@ class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.meravyapar.ai/capture"
     private var methodChannel: MethodChannel? = null
 
-    private val PERMISSION_REQ_RECORD_AUDIO = 1001
     private val PERMISSION_REQ_POST_NOTIFICATIONS = 1002
     private val REQUEST_CODE_PICK_DOCUMENT = 2001
 
@@ -40,13 +39,6 @@ class MainActivity : FlutterActivity() {
                     val feature = call.argument<String>("feature") ?: "NOTIFICATION_LISTENER"
                     when (feature) {
                         "NOTIFICATION_LISTENER" -> result.success(isNotificationServiceEnabled())
-                        "RECORD_AUDIO" -> {
-                            val granted = ContextCompat.checkSelfPermission(
-                                this,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            result.success(granted)
-                        }
                         "POST_NOTIFICATIONS" -> {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 val granted = ContextCompat.checkSelfPermission(
@@ -83,22 +75,6 @@ class MainActivity : FlutterActivity() {
                             }
                             result.success(isEnabled)
                         }
-                        "RECORD_AUDIO" -> {
-                            val alreadyGranted = ContextCompat.checkSelfPermission(
-                                this,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (alreadyGranted) {
-                                result.success("GRANTED")
-                            } else {
-                                pendingPermissionResult = result
-                                ActivityCompat.requestPermissions(
-                                    this,
-                                    arrayOf(Manifest.permission.RECORD_AUDIO),
-                                    PERMISSION_REQ_RECORD_AUDIO
-                                )
-                            }
-                        }
                         "POST_NOTIFICATIONS" -> {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 val alreadyGranted = ContextCompat.checkSelfPermission(
@@ -124,14 +100,6 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "getDetailedPermissionStatus" -> {
-                    val micStatus = if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                        "GRANTED"
-                    } else if (ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.RECORD_AUDIO)) {
-                        "DENIED"
-                    } else {
-                        "NOT_REQUESTED"
-                    }
-
                     val postNotifStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
                             "GRANTED"
@@ -145,7 +113,6 @@ class MainActivity : FlutterActivity() {
                     }
 
                     val statusMap = mapOf(
-                        "RECORD_AUDIO" to micStatus,
                         "NOTIFICATION_LISTENER" to if (isNotificationServiceEnabled()) "GRANTED" else "DENIED",
                         "POST_NOTIFICATIONS" to postNotifStatus,
                         "INTERNET" to if (isInternetConnected()) "CONNECTED" else "DISCONNECTED"

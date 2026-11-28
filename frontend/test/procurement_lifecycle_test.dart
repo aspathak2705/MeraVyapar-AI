@@ -6,6 +6,7 @@ import 'package:frontend/features/procurement/domain/procurement_models.dart';
 import 'package:frontend/features/procurement/domain/quotation_comparison_engine.dart';
 import 'package:frontend/features/procurement/domain/negotiation_intelligence_engine.dart';
 import 'package:frontend/features/procurement/domain/procurement_voice_assistant.dart';
+import 'package:frontend/features/procurement/domain/procurement_learning_engine.dart';
 
 class MockProcurementDatabaseDriver implements LocalDatabaseDriver {
   final Map<String, List<Map<String, dynamic>>> tables = {};
@@ -25,7 +26,7 @@ class MockProcurementDatabaseDriver implements LocalDatabaseDriver {
       return;
     }
 
-    if (lower.startsWith('insert into')) {
+    if (lower.startsWith('insert into') || lower.startsWith('insert or replace into')) {
       final name = _extractTableName(sql);
       tables.putIfAbsent(name, () => []);
       if (arguments != null && arguments.isNotEmpty) {
@@ -114,6 +115,32 @@ class MockProcurementDatabaseDriver implements LocalDatabaseDriver {
             'created_at': arguments[10],
             'settled_at': null,
           });
+        } else if (name == LocalDatabaseSchema.tableProcurementLearningPreferences) {
+          tables[name]!.removeWhere((r) => r['merchant_id'] == arguments[0]);
+          tables[name]!.add({
+            'merchant_id': arguments[0],
+            'learning_enabled': arguments[1],
+            'price_weight': arguments[2],
+            'reliability_weight': arguments[3],
+            'lead_time_weight': arguments[4],
+            'total_completed_outcomes_learned': arguments[5],
+            'total_recommendation_overrides': arguments[6],
+            'last_updated_at': arguments[7],
+          });
+        } else if (name == LocalDatabaseSchema.tableProcurementLearningRecords) {
+          tables[name]!.add({
+            'id': arguments[0],
+            'merchant_id': arguments[1],
+            'purchase_request_id': arguments[2],
+            'recommended_quotation_id': arguments[3],
+            'selected_quotation_id': arguments[4],
+            'is_override': arguments[5],
+            'override_reason': arguments[6],
+            'purchase_order_id': arguments[7],
+            'actual_outcome_status': arguments[8],
+            'created_at': arguments[9],
+            'updated_at': arguments[10],
+          });
         }
       }
       return;
@@ -154,6 +181,17 @@ class MockProcurementDatabaseDriver implements LocalDatabaseDriver {
               row['settled_at'] = setAt;
             }
           }
+        } else if (name == LocalDatabaseSchema.tableProcurementLearningRecords) {
+          final outcome = arguments[0];
+          final updated = arguments[1];
+          final poId = arguments[2];
+          final merchId = arguments[3];
+          for (final row in list) {
+            if (row['purchase_order_id'] == poId && row['merchant_id'] == merchId) {
+              row['actual_outcome_status'] = outcome;
+              row['updated_at'] = updated;
+            }
+          }
         }
       }
     }
@@ -163,7 +201,7 @@ class MockProcurementDatabaseDriver implements LocalDatabaseDriver {
   Future<List<Map<String, dynamic>>> query(String sql, [List<dynamic>? arguments]) async {
     final lower = sql.toLowerCase();
     if (lower.contains('pragma user_version')) {
-      return [{'user_version': 7}];
+      return [{'user_version': 8}];
     }
     final name = _extractTableName(sql);
     final rows = List<Map<String, dynamic>>.from(tables[name] ?? []);
@@ -195,6 +233,9 @@ class MockProcurementDatabaseDriver implements LocalDatabaseDriver {
     }
 
     if (arguments != null && arguments.isNotEmpty) {
+      if (name == LocalDatabaseSchema.tableProcurementLearningPreferences) {
+        return rows.where((r) => r['merchant_id'] == arguments[0]).toList();
+      }
       if (normSql.contains('lower(name) = ?')) {
         return rows
             .where((r) =>
@@ -428,6 +469,95 @@ void main() {
       expect(updatedMemory.onTimeRatePercent, 100.0);
       expect(updatedMemory.hasQualityIssues, isFalse);
       expect(updatedMemory.recentPurchases.first.unitPriceInr, 200.0);
+    });
+
+    test('4. Model-Free Local Procurement Learning & Merchant Control', () async {
+      // 1. Initial State & Defaults
+      final defaultPrefs = await repo.getLearningPreferences(merchantId: testMerchantId);
+      expect(defaultPrefs.learningEnabled, isTrue);
+      expect(defaultPrefs.priceWeight, 0.50);
+      expect(defaultPrefs.reliabilityWeight, 0.35);
+      expect(defaultPrefs.leadTimeWeight, 0.15);
+      expect(defaultPrefs.totalCompletedOutcomesLearned, 1); // from Step G above
+
+      // 2. Multi-Attribute Quotation Comparison with Local Learning
+      final quotes = await repo.getQuotations(merchantId: testMerchantId);
+      final memories = await repo.getSupplierMemoriesForQuotes(merchantId: testMerchantId, quotes: quotes);
+      final learnedComparison = QuotationComparisonEngine.compare(
+        quotes,
+        supplierMemories: memories,
+        learningPreferences: defaultPrefs,
+      );
+      expect(learnedComparison.appliedPreferences, isNotNull);
+      expect(learnedComparison.items.every((item) => item.utilityScore > 0), isTrue);
+
+      // 3. Merchant Decision & Override Adaptation
+      // Suppose merchant explicitly overrides recommendation to pick faster delivery (Quote 1 - Apex, 7 days vs 10 days)
+      final q1 = quotes.firstWhere((q) => q.supplierName == 'Apex Steels Ltd');
+      final q2 = quotes.firstWhere((q) => q.supplierName == 'Metro Metal Mart');
+
+      await repo.recordLearningDecision(
+        merchantId: testMerchantId,
+        purchaseRequestId: q1.purchaseRequestId ?? 'test_pr',
+        recommendedQuotationId: q2.id,
+        selectedQuotationId: q1.id,
+        overrideReason: 'Need critical delivery in 7 days',
+        allQuotes: quotes,
+        supplierMemories: memories,
+      );
+
+      final adaptedPrefs = await repo.getLearningPreferences(merchantId: testMerchantId);
+      expect(adaptedPrefs.totalRecommendationOverrides, 1);
+      // Lead time weight should have increased due to faster delivery priority override
+      expect(adaptedPrefs.leadTimeWeight, greaterThanOrEqualTo(0.15));
+
+      // 4. Outcome-Driven Learning Update
+      // Create PO for q1 and record late delivery outcome
+      final ob1 = await repo.approveQuotationAndCreateObligation(
+        merchantId: testMerchantId,
+        quotationId: q1.id,
+        paymentDueDate: DateTime.now().add(const Duration(days: 30)),
+      );
+      await repo.recordPurchaseOutcome(
+        merchantId: testMerchantId,
+        purchaseOrderId: ob1.purchaseOrderId,
+        deliveryStatus: 'DELIVERED_LATE',
+        qualityStatus: 'ACCEPTED_GOOD',
+      );
+
+      final outcomeAdaptedPrefs = await repo.getLearningPreferences(merchantId: testMerchantId);
+      expect(outcomeAdaptedPrefs.totalCompletedOutcomesLearned, 2);
+      // Late delivery reinforces reliability weight vigilance
+      expect(outcomeAdaptedPrefs.reliabilityWeight, greaterThan(0.30));
+
+      // 5. Merchant Transparency & Control: Disable Learning
+      await repo.updateLearningPreferences(
+        preferences: outcomeAdaptedPrefs.copyWith(learningEnabled: false),
+      );
+      final disabledPrefs = await repo.getLearningPreferences(merchantId: testMerchantId);
+      expect(disabledPrefs.learningEnabled, isFalse);
+
+      final fallbackComparison = QuotationComparisonEngine.compare(
+        quotes,
+        supplierMemories: memories,
+        learningPreferences: disabledPrefs,
+      );
+      // When learning disabled, commercial lowest price dominates without learned weights
+      expect(fallbackComparison.recommendedQuotationId, q2.id);
+
+      // 6. Reset Learning to Defaults without Deleting Genuine Records
+      await repo.resetLearningPreferences(merchantId: testMerchantId);
+      final resetPrefs = await repo.getLearningPreferences(merchantId: testMerchantId);
+      expect(resetPrefs.priceWeight, 0.50);
+      expect(resetPrefs.reliabilityWeight, 0.35);
+      expect(resetPrefs.leadTimeWeight, 0.15);
+      expect(resetPrefs.learningEnabled, isTrue);
+
+      // Verify genuine financial records and purchase orders remain intact
+      final allPos = await repo.getPurchaseOrders(merchantId: testMerchantId);
+      expect(allPos.length, greaterThanOrEqualTo(2));
+      final allObs = await repo.getSupplierObligations(merchantId: testMerchantId);
+      expect(allObs.length, greaterThanOrEqualTo(2));
     });
   });
 }

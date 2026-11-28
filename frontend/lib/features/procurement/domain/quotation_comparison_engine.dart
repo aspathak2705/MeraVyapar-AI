@@ -1,4 +1,5 @@
 import '../domain/procurement_models.dart';
+import 'procurement_learning_engine.dart';
 
 class QuotationComparisonItem {
   final SupplierQuotationModel quotation;
@@ -7,6 +8,7 @@ class QuotationComparisonItem {
   final bool isSpecificationMatch;
   final bool isUnitCompatible;
   final bool isIncomplete;
+  final double utilityScore;
   final List<String> advantages;
   final List<String> warnings;
 
@@ -17,6 +19,7 @@ class QuotationComparisonItem {
     this.isSpecificationMatch = true,
     this.isUnitCompatible = true,
     this.isIncomplete = false,
+    this.utilityScore = 0.0,
     required this.advantages,
     required this.warnings,
   });
@@ -30,6 +33,7 @@ class QuotationComparisonResult {
   final String? fastestDeliveryQuotationId;
   final bool hasIncompatibleUnits;
   final bool hasConflictingSpecs;
+  final ProcurementLearningPreferenceModel? appliedPreferences;
 
   const QuotationComparisonResult({
     required this.items,
@@ -39,6 +43,7 @@ class QuotationComparisonResult {
     this.fastestDeliveryQuotationId,
     this.hasIncompatibleUnits = false,
     this.hasConflictingSpecs = false,
+    this.appliedPreferences,
   });
 }
 
@@ -50,6 +55,7 @@ class QuotationComparisonEngine {
     String? requiredUnit,
     String? requiredSpecification,
     Map<String, SupplierMemoryModel>? supplierMemories,
+    ProcurementLearningPreferenceModel? learningPreferences,
   }) {
     if (quotes.isEmpty) {
       return const QuotationComparisonResult(
@@ -195,6 +201,16 @@ class QuotationComparisonEngine {
           (q.specification == null || q.specification!.isEmpty) ||
           !isUnitOk;
 
+      double utility = 0.0;
+      if (learningPreferences != null) {
+        utility = ProcurementLearningEngine.calculateUtilityScore(
+          quote: q,
+          allQuotes: quotes,
+          supplierMemory: mem,
+          preferences: learningPreferences,
+        );
+      }
+
       comparedItems.add(
         QuotationComparisonItem(
           quotation: q,
@@ -205,6 +221,7 @@ class QuotationComparisonEngine {
               q.specification!.trim().toLowerCase().contains(firstSpec),
           isUnitCompatible: isUnitOk,
           isIncomplete: isIncomplete,
+          utilityScore: utility,
           advantages: advantages,
           warnings: warnings,
         ),
@@ -214,10 +231,20 @@ class QuotationComparisonEngine {
     // Recommendation logic:
     // Only recommend a quote if unit is compatible and spec is matching.
     final eligibleQuotes = comparedItems.where((i) => i.isUnitCompatible && i.isSpecificationMatch).toList();
-    final lowestEligible = eligibleQuotes.where((i) => i.isLowestPrice).toList();
-    final recommended = lowestEligible.isNotEmpty
-        ? lowestEligible.first
-        : (eligibleQuotes.isNotEmpty ? eligibleQuotes.first : comparedItems.first);
+
+    QuotationComparisonItem recommended;
+    if (learningPreferences != null && learningPreferences.learningEnabled) {
+      final sortedByUtility = List<QuotationComparisonItem>.from(eligibleQuotes)
+        ..sort((a, b) => b.utilityScore.compareTo(a.utilityScore));
+      recommended = sortedByUtility.isNotEmpty
+          ? sortedByUtility.first
+          : (eligibleQuotes.isNotEmpty ? eligibleQuotes.first : comparedItems.first);
+    } else {
+      final lowestEligible = eligibleQuotes.where((i) => i.isLowestPrice).toList();
+      recommended = lowestEligible.isNotEmpty
+          ? lowestEligible.first
+          : (eligibleQuotes.isNotEmpty ? eligibleQuotes.first : comparedItems.first);
+    }
 
     String reason;
     if (unitMismatchExists) {
@@ -232,10 +259,16 @@ class QuotationComparisonEngine {
           ? ' Verified supplier (${recMem.totalOrdersCompleted} past orders, ${recMem.onTimeRatePercent.toInt()}% on-time).'
           : ' (Note: No prior purchase history with this vendor).';
 
-      reason = '${recommended.quotation.supplierName} offers best commercial value with verified landed cost of ₹${recommended.quotation.totalLandedCostInr.toStringAsFixed(2)}.' +
-          (diffToNext > 0 ? ' Saves ₹${diffToNext.toStringAsFixed(2)} vs next alternative.' : '') +
-          memNote +
-          (recommended.isIncomplete ? ' (Note: Incomplete details flagged for verification).' : '');
+      if (learningPreferences != null && learningPreferences.learningEnabled && !recommended.isLowestPrice) {
+        reason = '${recommended.quotation.supplierName} recommended via local procurement learning (Utility: ${recommended.utilityScore.toStringAsFixed(1)}/100, Reliability: ${(learningPreferences.reliabilityWeight * 100).toInt()}%, Speed: ${(learningPreferences.leadTimeWeight * 100).toInt()}%).' +
+            ' Landed cost: ₹${recommended.quotation.totalLandedCostInr.toStringAsFixed(2)}.' +
+            memNote;
+      } else {
+        reason = '${recommended.quotation.supplierName} offers best commercial value with verified landed cost of ₹${recommended.quotation.totalLandedCostInr.toStringAsFixed(2)}.' +
+            (diffToNext > 0 ? ' Saves ₹${diffToNext.toStringAsFixed(2)} vs next alternative.' : '') +
+            memNote +
+            (recommended.isIncomplete ? ' (Note: Incomplete details flagged for verification).' : '');
+      }
     }
 
     return QuotationComparisonResult(
@@ -246,6 +279,7 @@ class QuotationComparisonEngine {
       fastestDeliveryQuotationId: fastestDeliveryId,
       hasIncompatibleUnits: unitMismatchExists,
       hasConflictingSpecs: specConflictExists,
+      appliedPreferences: learningPreferences,
     );
   }
 }

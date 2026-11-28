@@ -134,7 +134,6 @@ class AndroidDeviceEvidenceCapture implements DeviceEvidenceCapture {
   Future<Map<String, PermissionLifecycleStatus>> getDetailedPermissionStatus() async {
     if (!isPlatformSupported) {
       return {
-        'RECORD_AUDIO': PermissionLifecycleStatus.unsupported,
         'NOTIFICATION_LISTENER': PermissionLifecycleStatus.unsupported,
         'POST_NOTIFICATIONS': PermissionLifecycleStatus.unsupported,
         'INTERNET': PermissionLifecycleStatus.unsupported,
@@ -163,7 +162,6 @@ class AndroidDeviceEvidenceCapture implements DeviceEvidenceCapture {
     } catch (_) {}
 
     return {
-      'RECORD_AUDIO': PermissionLifecycleStatus.notRequested,
       'NOTIFICATION_LISTENER': PermissionLifecycleStatus.denied,
       'POST_NOTIFICATIONS': PermissionLifecycleStatus.notRequested,
       'INTERNET': PermissionLifecycleStatus.denied,

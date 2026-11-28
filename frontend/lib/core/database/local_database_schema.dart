@@ -3,7 +3,7 @@
 /// Preserves financial precision using integer minor units (paise: 1 INR = 100 paise)
 /// and ISO-8601 UTC timestamp strings.
 class LocalDatabaseSchema {
-  static const int version = 7;
+  static const int version = 8;
   static const String databaseFileName = 'meravyapar_local.db';
 
   // Table Names
@@ -35,6 +35,10 @@ class LocalDatabaseSchema {
 
   // Intelligent Local Reports History Table (Additive V7)
   static const String tableGeneratedReports = 'generated_reports';
+
+  // Local Procurement Learning & Feedback Tables (Additive V8)
+  static const String tableProcurementLearningRecords = 'procurement_learning_records';
+  static const String tableProcurementLearningPreferences = 'procurement_learning_preferences';
 
   // SQL DDL statements for version 3
   static const List<String> createStatementsV3 = [
@@ -463,5 +467,49 @@ class LocalDatabaseSchema {
   static List<String> get createStatementsV7 => [
         ...createStatementsV6,
         ...reportsStatementsV7,
+      ];
+
+  // SQL DDL statements for version 8 (Local Procurement Learning & Feedback Additions)
+  static const List<String> procurementLearningStatementsV8 = [
+    '''
+    CREATE TABLE IF NOT EXISTS $tableProcurementLearningRecords (
+      id TEXT PRIMARY KEY,
+      merchant_id TEXT NOT NULL,
+      purchase_request_id TEXT NOT NULL,
+      recommended_quotation_id TEXT NOT NULL,
+      selected_quotation_id TEXT NOT NULL,
+      is_override INTEGER NOT NULL DEFAULT 0,
+      override_reason TEXT,
+      purchase_order_id TEXT,
+      actual_outcome_status TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (merchant_id) REFERENCES $tableMerchantProfile(id) ON DELETE RESTRICT,
+      FOREIGN KEY (purchase_request_id) REFERENCES $tablePurchaseRequests(id) ON DELETE RESTRICT
+    );
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS idx_procurement_learning_merchant
+    ON $tableProcurementLearningRecords(merchant_id, purchase_request_id);
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS $tableProcurementLearningPreferences (
+      merchant_id TEXT PRIMARY KEY,
+      learning_enabled INTEGER NOT NULL DEFAULT 1,
+      price_weight REAL NOT NULL DEFAULT 0.50,
+      reliability_weight REAL NOT NULL DEFAULT 0.35,
+      lead_time_weight REAL NOT NULL DEFAULT 0.15,
+      total_completed_outcomes_learned INTEGER NOT NULL DEFAULT 0,
+      total_recommendation_overrides INTEGER NOT NULL DEFAULT 0,
+      last_updated_at TEXT NOT NULL,
+      FOREIGN KEY (merchant_id) REFERENCES $tableMerchantProfile(id) ON DELETE RESTRICT
+    );
+    '''
+  ];
+
+  /// Combined creation statements for fresh installations (V8)
+  static List<String> get createStatementsV8 => [
+        ...createStatementsV7,
+        ...procurementLearningStatementsV8,
       ];
 }
