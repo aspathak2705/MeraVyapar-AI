@@ -13,6 +13,8 @@ class ProcurementLearningEngine {
     SupplierMemoryModel? supplierMemory,
     required ProcurementLearningPreferenceModel preferences,
   }) {
+    if (allQuotes.isEmpty) return 0.0;
+
     if (!preferences.learningEnabled) {
       // Default: Pure commercial price ranking
       final minCost = allQuotes.map((q) => q.totalLandedCostMinorUnits).reduce((a, b) => a < b ? a : b);
@@ -21,13 +23,13 @@ class ProcurementLearningEngine {
 
     // 1. Price Score: normalized against lowest landed cost (0.0 to 1.0)
     final minCost = allQuotes.map((q) => q.totalLandedCostMinorUnits).reduce((a, b) => a < b ? a : b);
-    final priceScore = quote.totalLandedCostMinorUnits > 0
+    final priceScore = (quote.totalLandedCostMinorUnits > 0 && minCost > 0)
         ? (minCost / quote.totalLandedCostMinorUnits).clamp(0.0, 1.0)
         : 1.0;
 
     // 2. Lead Time Score: normalized against fastest delivery days (0.0 to 1.0)
     final minDays = allQuotes.map((q) => q.deliveryDays).reduce((a, b) => a < b ? a : b);
-    final leadTimeScore = quote.deliveryDays > 0
+    final leadTimeScore = (quote.deliveryDays > 0 && minDays > 0)
         ? (minDays / quote.deliveryDays).clamp(0.0, 1.0)
         : 1.0;
 
@@ -133,12 +135,16 @@ class ProcurementLearningEngine {
     final sum = p + r + l;
     p = (p / sum);
     r = (r / sum);
-    l = (l / sum);
+
+    final pw = double.parse(p.toStringAsFixed(2));
+    final rw = double.parse(r.toStringAsFixed(2));
+    // Derive lead time weight to guarantee exact 1.00 sum
+    final lw = double.parse((1.0 - pw - rw).toStringAsFixed(2)).clamp(0.10, 0.70);
 
     return current.copyWith(
-      priceWeight: double.parse(p.toStringAsFixed(2)),
-      reliabilityWeight: double.parse(r.toStringAsFixed(2)),
-      leadTimeWeight: double.parse(l.toStringAsFixed(2)),
+      priceWeight: pw,
+      reliabilityWeight: rw,
+      leadTimeWeight: lw,
       totalRecommendationOverrides: overrides,
       totalCompletedOutcomesLearned: outcomes,
       lastUpdatedAt: DateTime.now().toUtc(),

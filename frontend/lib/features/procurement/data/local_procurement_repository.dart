@@ -489,6 +489,17 @@ class LocalProcurementRepository {
     final driver = _dbService.driver;
     if (driver == null) throw StateError('Local database driver not initialized');
 
+    // Inspect existing PO status to prevent duplicate outcome learning triggers
+    final existingPoRows = await driver.query(
+      '''
+      SELECT delivery_status, quality_status FROM ${LocalDatabaseSchema.tablePurchaseOrders}
+      WHERE id = ? AND merchant_id = ?
+      ''',
+      [purchaseOrderId, merchantId],
+    );
+    final isFirstOutcome = existingPoRows.isNotEmpty &&
+        (existingPoRows.first['delivery_status'] == 'PENDING');
+
     final now = (deliveredAt ?? DateTime.now()).toUtc();
     await driver.execute(
       '''
@@ -520,14 +531,16 @@ class LocalProcurementRepository {
       ],
     );
 
-    // Adapt local learning weights based on verified completed outcome
-    final currentPrefs = await getLearningPreferences(merchantId: merchantId);
-    final adapted = ProcurementLearningEngine.adaptFromOutcome(
-      current: currentPrefs,
-      deliveryStatus: deliveryStatus,
-      qualityStatus: qualityStatus,
-    );
-    await updateLearningPreferences(preferences: adapted);
+    // Adapt local learning weights only for genuine first-time completed outcome
+    if (isFirstOutcome) {
+      final currentPrefs = await getLearningPreferences(merchantId: merchantId);
+      final adapted = ProcurementLearningEngine.adaptFromOutcome(
+        current: currentPrefs,
+        deliveryStatus: deliveryStatus,
+        qualityStatus: qualityStatus,
+      );
+      await updateLearningPreferences(preferences: adapted);
+    }
   }
 
   // -------------------------------------------------------------

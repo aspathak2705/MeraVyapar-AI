@@ -530,6 +530,17 @@ void main() {
       // Late delivery reinforces reliability weight vigilance
       expect(outcomeAdaptedPrefs.reliabilityWeight, greaterThan(0.30));
 
+      // 4b. Duplicate Outcome Re-submission Protection
+      // Calling recordPurchaseOutcome on already-delivered PO must not trigger duplicate learning
+      await repo.recordPurchaseOutcome(
+        merchantId: testMerchantId,
+        purchaseOrderId: ob1.purchaseOrderId,
+        deliveryStatus: 'DELIVERED_LATE',
+        qualityStatus: 'ACCEPTED_GOOD',
+      );
+      final deduplicatedPrefs = await repo.getLearningPreferences(merchantId: testMerchantId);
+      expect(deduplicatedPrefs.totalCompletedOutcomesLearned, 2); // strictly unchanged
+
       // 5. Merchant Transparency & Control: Disable Learning
       await repo.updateLearningPreferences(
         preferences: outcomeAdaptedPrefs.copyWith(learningEnabled: false),

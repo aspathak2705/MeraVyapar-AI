@@ -15,7 +15,6 @@ class AppIcons {
   static const IconData actions = Icons.send_rounded;
   static const IconData actionsOutlined = Icons.send_outlined;
   static const IconData assistant = Icons.auto_awesome_rounded;
-  static const IconData voice = Icons.mic_rounded;
 
   // Financial Semantics
   static const IconData inflow = Icons.arrow_downward_rounded;
