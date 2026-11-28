@@ -117,12 +117,14 @@ class TestSmsDatabaseDriver implements LocalDatabaseDriver {
         final merchantId = arguments?[0];
         final idemp = arguments?[1];
         final ref = arguments?[2];
+        final type = (arguments != null && arguments.length > 3) ? arguments[3] : null;
         return rows.where((r) {
           final matchesMerchant = r['merchant_id'] == merchantId;
           final matchesIdemp = idemp != null && r['idempotency_key'] == idemp;
           final matchesRef = ref != null &&
               ref.toString().isNotEmpty &&
-              r['transaction_reference'] == ref;
+              r['transaction_reference'] == ref &&
+              (type == null || r['transaction_type'] == type);
           return matchesMerchant && (matchesIdemp || matchesRef);
         }).toList();
       }
@@ -245,6 +247,18 @@ void main() {
       expect(parsed.merchant, 'DMart');
       expect(parsed.paymentMode, 'Card');
       expect(parsed.accountNo, '4321');
+    });
+
+    test('Postfix currency: 500.00 INR debited at Store', () {
+      const sms = 'A/c XX1234 debited for 500.00 INR at Reliance Fresh on 28-Nov-26';
+      final parsed = SmsParser.parse(sms);
+
+      expect(parsed, isNotNull);
+      expect(parsed!.isEligible, isTrue);
+      expect(parsed.type, 'MONEY_OUT');
+      expect(parsed.amount, '500.00');
+      expect(parsed.amountPaise, 50000);
+      expect(parsed.merchant, 'Reliance Fresh');
     });
 
     test('Refund / Reversal: Rs 350.00 refunded', () {
@@ -528,6 +542,42 @@ void main() {
       final gatedCandidate = candidateRows.firstWhere((r) => r['lifecycle_status'] == 'PENDING_CONFIRMATION');
       expect(gatedCandidate['amount_minor_units'], 45000);
       expect(gatedCandidate['lifecycle_status'], 'PENDING_CONFIRMATION');
+    });
+
+    test('Refund referencing same bankRefNo as debit is NOT blocked as duplicate', () async {
+      final db = LocalDatabaseService.instance;
+      const debitSms = 'A/c *1234 debited by Rs. 500.00 on 28-Nov-26 by UPI Swiggy Ref: 9876543210';
+      final debitParsed = SmsParser.parse(debitSms)!;
+
+      final debitOk = await SmsService.persistParsedSmsTransaction(
+        smsId: 'sms:HDFCBK:debit:unique1',
+        parsed: debitParsed,
+        senderAddress: 'VM-HDFCBK',
+        occurredAt: DateTime.utc(2026, 11, 28, 10, 0),
+        rawBody: debitSms,
+        dbService: db,
+      );
+      expect(debitOk, isTrue);
+
+      // Now a refund arrives with the same bankRefNo
+      const refundSms = 'Rs 500.00 refunded to your A/c XX1234 for Swiggy txn ref 9876543210';
+      final refundParsed = SmsParser.parse(refundSms)!;
+
+      final refundOk = await SmsService.persistParsedSmsTransaction(
+        smsId: 'sms:HDFCBK:refund:unique2',
+        parsed: refundParsed,
+        senderAddress: 'VM-HDFCBK',
+        occurredAt: DateTime.utc(2026, 11, 28, 11, 0),
+        rawBody: refundSms,
+        dbService: db,
+      );
+      expect(refundOk, isTrue);
+
+      final canonicalRows = testDriver.tables[LocalDatabaseSchema.tableCanonicalTransactions]!;
+      final matchingRows = canonicalRows.where((r) => r['transaction_reference'] == '9876543210').toList();
+      expect(matchingRows.length, 2);
+      expect(matchingRows.any((r) => r['transaction_type'] == 'MONEY_OUT'), isTrue);
+      expect(matchingRows.any((r) => r['transaction_type'] == 'MONEY_IN'), isTrue);
     });
   });
 }

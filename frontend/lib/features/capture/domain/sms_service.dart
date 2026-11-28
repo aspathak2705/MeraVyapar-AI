@@ -194,15 +194,16 @@ class SmsService {
     }
 
     // 4. Duplicate Check in Canonical Transactions
+    // Distinguishes Evidence Identity (idempotencyKey) vs Financial Event Identity (bankRefNo + transaction_type)
     final existingCanonical = await driver.query(
       '''
       SELECT id FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
       WHERE merchant_id = ? AND (
         idempotency_key = ? OR
-        (transaction_reference IS NOT NULL AND transaction_reference != '' AND transaction_reference = ?)
+        (transaction_reference IS NOT NULL AND transaction_reference != '' AND transaction_reference = ? AND transaction_type = ?)
       )
       ''',
-      [merchantId, idempotencyKey, parsed.bankRefNo],
+      [merchantId, idempotencyKey, parsed.bankRefNo, parsed.type],
     );
     if (existingCanonical.isNotEmpty) {
       return false; // Already recorded
@@ -239,9 +240,13 @@ class SmsService {
 
     // Financial Integrity Gate:
     // If pending or overall confidence is below conservative threshold (< 0.60),
+    // or if direction/amount confidence is ambiguous (< 0.80),
     // record to transaction candidates as PENDING_CONFIRMATION / REQUIRES_REVIEW
     // and do NOT commit to canonical ledger.
-    final isGated = parsed.lifecycleStatus == SmsLifecycleStatus.pending || parsed.overallConfidence < 0.60;
+    final isGated = parsed.lifecycleStatus == SmsLifecycleStatus.pending ||
+        parsed.overallConfidence < 0.60 ||
+        parsed.directionConfidence < 0.80 ||
+        parsed.amountConfidence < 0.80;
     final candidateStatus = isGated
         ? (parsed.lifecycleStatus == SmsLifecycleStatus.pending ? 'PENDING_CONFIRMATION' : 'REQUIRES_REVIEW')
         : 'PROMOTED';

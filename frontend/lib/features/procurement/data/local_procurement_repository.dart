@@ -705,7 +705,7 @@ class LocalProcurementRepository {
         totalCompleted++;
         if (delStatus == 'DELIVERED_ON_TIME') onTime++;
         if (delStatus == 'DELIVERED_LATE') delayed++;
-        if (qualStatus == 'PARTIAL_REJECT' || qualStatus == 'DEFECT_REPORTED') defects++;
+        if (qualStatus == 'PARTIAL_REJECT' || qualStatus == 'DEFECT_REPORTED' || qualStatus == 'REJECTED_DEFECTIVE') defects++;
 
         final unitPrice = (row['unit_price_minor_units'] as int?) ??
             ((row['quantity'] as num).toDouble() > 0

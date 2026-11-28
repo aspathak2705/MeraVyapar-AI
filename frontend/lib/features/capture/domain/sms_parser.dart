@@ -51,8 +51,9 @@ class SmsParser {
   static final List<Map<String, dynamic>> _smsPatterns = [
     {
       // Credit: verb-first (credited, received, deposited, paid you, sent you, refunded, reversed)
+      // Supports prefix (Rs. 500, ₹500, INR 500) and postfix (500.00 INR, 500 Rs)
       'pattern': RegExp(
-        r'(?:credited|received|credit\s+of|deposited|paid\s+you|sent\s+you|refunded|reversed).{0,25}?(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)',
+        r'(?:credited|received|credit\s+of|deposited|paid\s+you|sent\s+you|refunded|reversed).{0,25}?(?:(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹))',
         caseSensitive: false,
       ),
       'type': 'credit',
@@ -60,7 +61,7 @@ class SmsParser {
     {
       // Credit: amount-first
       'pattern': RegExp(
-        r'(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?).{0,50}?(?:credited|received|deposited|refunded|reversed)',
+        r'(?:(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹)).{0,50}?(?:credited|received|deposited|refunded|reversed)',
         caseSensitive: false,
       ),
       'type': 'credit',
@@ -68,7 +69,7 @@ class SmsParser {
     {
       // Debit: verb-first (debited, deducted, spent, paid to, payment of, purchase of)
       'pattern': RegExp(
-        r'(?:debited|deducted|spent|paid\s+to|payment\s+of|purchase\s+of|(?:you\s+)?paid(?![\s]+you)).{0,25}?(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)',
+        r'(?:debited|deducted|spent|paid\s+to|payment\s+of|purchase\s+of|(?:you\s+)?paid(?![\s]+you)).{0,25}?(?:(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹))',
         caseSensitive: false,
       ),
       'type': 'debit',
@@ -76,7 +77,7 @@ class SmsParser {
     {
       // Debit: amount-first
       'pattern': RegExp(
-        r'(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?).{0,50}?(?:debited|deducted|spent|paid)',
+        r'(?:(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹)).{0,50}?(?:debited|deducted|spent|paid)',
         caseSensitive: false,
       ),
       'type': 'debit',
@@ -84,7 +85,7 @@ class SmsParser {
   ];
 
   static final RegExp _merchantPattern = RegExp(
-    r'(?:at|to|from|via|for(?!\s*(?:Rs\.?|INR|₹|dispute|query|help|queries)))\s+([A-Za-z0-9\s&\-\.]+?)(?:\s+on|\s+for|\s+ref|\s+avl|\.|;|$)',
+    r'(?:at|to|from|via|for(?!\s*(?:Rs\.?|INR|₹|[\d,]|dispute|query|help|queries)))\s+([A-Za-z0-9\s&\-\.]+?)(?:\s+on|\s+for|\s+ref|\s+avl|\.|;|$)',
     caseSensitive: false,
   );
 
@@ -308,13 +309,13 @@ class SmsParser {
 
     // 6. Extract Amount & Direction using paired regexes
     String? amountStr;
-    String rawDirection = 'debit';
+    String rawDirection = 'unknown';
 
     for (final entry in _smsPatterns) {
       final pattern = entry['pattern'] as RegExp;
       final match = pattern.firstMatch(smsBody);
       if (match != null) {
-        amountStr = match.group(1)?.replaceAll(',', '');
+        amountStr = (match.group(1) ?? match.group(2))?.replaceAll(',', '');
         rawDirection = entry['type'] as String;
         break;
       }
@@ -385,6 +386,7 @@ class SmsParser {
           if (!lowerCand.startsWith('rs') &&
               !lowerCand.startsWith('inr') &&
               !lowerCand.startsWith('₹') &&
+              !RegExp(r'^\d').hasMatch(lowerCand) &&
               !lowerCand.contains('account') &&
               !lowerCand.contains('a/c') &&
               !lowerCand.contains('your')) {
@@ -447,9 +449,10 @@ class SmsParser {
 
     final canonicalType = rawDirection == 'credit' ? 'MONEY_IN' : 'MONEY_OUT';
 
-    // 10. Multi-Attribute Confidence Scoring
+    // 10. Multi-Attribute Heuristic Confidence Scoring
+    // Note: Deterministic heuristic score, NOT an empirical calibrated probability.
     final double amountConfidence = (amountPaise > 0) ? 1.0 : 0.0;
-    final double directionConfidence = 0.95;
+    final double directionConfidence = (rawDirection == 'credit' || rawDirection == 'debit') ? 0.95 : 0.0;
     double merchantConfidence = 0.80;
     if (merchantSource == 'alias') {
       merchantConfidence = 1.0;

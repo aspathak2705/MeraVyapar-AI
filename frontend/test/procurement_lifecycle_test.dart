@@ -678,6 +678,38 @@ void main() {
       );
 
       expect(scoreVet, greaterThan(scoreNew));
+
+      // Rate-normalized defect penalty test:
+      // High-volume supplier with 100 orders and 2 defects (98% quality):
+      // Dual-signal Laplace: onTime (98+1)/102 = 0.971, quality (100-2+1)/102 = 0.971 -> 0.971.
+      // Score remains strong (> 0.90).
+      const veteranWithMinorDefects = SupplierMemoryModel(
+        supplierId: 's_vet_def',
+        supplierName: 'Veteran Minor Defects',
+        hasHistory: true,
+        totalOrdersCompleted: 100,
+        onTimeDeliveries: 98,
+        defectIncidents: 2,
+      );
+      final scoreVetDefects = ProcurementLearningEngine.calculateUtilityScore(
+        quote: quoteA,
+        allQuotes: [quoteA],
+        supplierMemory: veteranWithMinorDefects,
+        preferences: prefs,
+      );
+      expect(scoreVetDefects, greaterThan(85.0));
+
+      // Separation of supplier outcome learning from merchant preference weights:
+      // Outcome recording updates outcome audit count but does NOT alter merchant preference weights
+      final adaptedOutcomePrefs = ProcurementLearningEngine.adaptFromOutcome(
+        current: prefs,
+        deliveryStatus: 'DELIVERED_LATE',
+        qualityStatus: 'REJECTED_DEFECTIVE',
+      );
+      expect(adaptedOutcomePrefs.priceWeight, prefs.priceWeight);
+      expect(adaptedOutcomePrefs.reliabilityWeight, prefs.reliabilityWeight);
+      expect(adaptedOutcomePrefs.leadTimeWeight, prefs.leadTimeWeight);
+      expect(adaptedOutcomePrefs.totalCompletedOutcomesLearned, prefs.totalCompletedOutcomesLearned + 1);
     });
   });
 }

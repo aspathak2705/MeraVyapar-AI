@@ -34,13 +34,19 @@ class ProcurementLearningEngine {
         : 1.0;
 
     // 3. Reliability Score: derived from verified Supplier Memory using Laplace-smoothed Empirical Bayes (0.0 to 1.0)
-    // Prior parameters: alpha = 2 (pseudo-observations), mu0 = 0.50 (neutral prior)
-    // R_hat = (onTimeDeliveries + 1.0) / (totalOrdersCompleted + 2.0)
+    // Evaluates both on-time fulfillment reliability and accepted-quality reliability independently.
+    // Prior parameters: alpha = 2, mu0 = 0.50 (neutral prior).
     double reliabilityScore = 0.50; // Neutral unverified baseline (N=0 -> 1/2 = 0.50)
-    if (supplierMemory != null && supplierMemory.hasHistory) {
-      final smoothedOnTimeRate = (supplierMemory.onTimeDeliveries + 1.0) / (supplierMemory.totalOrdersCompleted + 2.0);
-      final qualityPenalty = (supplierMemory.defectIncidents * 0.25).clamp(0.0, 0.75);
-      reliabilityScore = (smoothedOnTimeRate - qualityPenalty).clamp(0.10, 1.0);
+    if (supplierMemory != null && supplierMemory.hasHistory && supplierMemory.totalOrdersCompleted > 0) {
+      final n = supplierMemory.totalOrdersCompleted;
+      final smoothedOnTimeRate = (supplierMemory.onTimeDeliveries + 1.0) / (n + 2.0);
+      // Normalized quality score: defects evaluated relative to total completed order volume
+      final goodOrders = (n - supplierMemory.defectIncidents).clamp(0, n);
+      final smoothedQualityRate = (goodOrders + 1.0) / (n + 2.0);
+
+      // Dual-signal composite reliability: 60% on-time fulfillment, 40% accepted quality
+      final compositeReliability = (0.60 * smoothedOnTimeRate) + (0.40 * smoothedQualityRate);
+      reliabilityScore = compositeReliability.clamp(0.10, 1.0);
     }
 
     // 4. Weighted Composite Utility
@@ -90,7 +96,9 @@ class ProcurementLearningEngine {
     );
   }
 
-  /// Adapt preference weights when completed delivery and quality outcome is recorded.
+  /// Record verified purchase outcome.
+  /// Updates outcome audit counter while preserving merchant preference weights intact.
+  /// Supplier-specific performance is isolated and learned directly in Supplier Memory.
   static ProcurementLearningPreferenceModel adaptFromOutcome({
     required ProcurementLearningPreferenceModel current,
     required String deliveryStatus,
@@ -98,26 +106,14 @@ class ProcurementLearningEngine {
   }) {
     if (!current.learningEnabled) return current;
 
-    double newPrice = current.priceWeight;
-    double newRel = current.reliabilityWeight;
-    double newLead = current.leadTimeWeight;
     final outcomes = current.totalCompletedOutcomesLearned + 1;
 
-    if (deliveryStatus == 'DELIVERED_LATE' || qualityStatus == 'REJECTED_DEFECTIVE') {
-      // Adverse outcome reinforces supplier reliability vigilance
-      newRel += 0.05;
-      newPrice -= 0.05;
-    } else if (deliveryStatus == 'DELIVERED_ON_TIME' && qualityStatus == 'ACCEPTED_GOOD') {
-      // Good outcome confirms current balanced weighting
-    }
-
-    return _normalizeWeights(
-      current: current,
-      price: newPrice,
-      reliability: newRel,
-      leadTime: newLead,
-      overrides: current.totalRecommendationOverrides,
-      outcomes: outcomes,
+    // Supplier performance is isolated to Supplier Memory;
+    // Merchant preference weights (priceWeight, reliabilityWeight, leadTimeWeight)
+    // adapt strictly via explicit merchant decisions (adaptFromMerchantDecision).
+    return current.copyWith(
+      totalCompletedOutcomesLearned: outcomes,
+      lastUpdatedAt: DateTime.now().toUtc(),
     );
   }
 
