@@ -33,12 +33,14 @@ class ProcurementLearningEngine {
         ? (minDays / quote.deliveryDays).clamp(0.0, 1.0)
         : 1.0;
 
-    // 3. Reliability Score: derived from verified Supplier Memory (0.0 to 1.0)
-    double reliabilityScore = 0.50; // Neutral unverified baseline
+    // 3. Reliability Score: derived from verified Supplier Memory using Laplace-smoothed Empirical Bayes (0.0 to 1.0)
+    // Prior parameters: alpha = 2 (pseudo-observations), mu0 = 0.50 (neutral prior)
+    // R_hat = (onTimeDeliveries + 1.0) / (totalOrdersCompleted + 2.0)
+    double reliabilityScore = 0.50; // Neutral unverified baseline (N=0 -> 1/2 = 0.50)
     if (supplierMemory != null && supplierMemory.hasHistory) {
-      final onTimeFactor = (supplierMemory.onTimeRatePercent / 100.0).clamp(0.0, 1.0);
+      final smoothedOnTimeRate = (supplierMemory.onTimeDeliveries + 1.0) / (supplierMemory.totalOrdersCompleted + 2.0);
       final qualityPenalty = (supplierMemory.defectIncidents * 0.25).clamp(0.0, 0.75);
-      reliabilityScore = (onTimeFactor - qualityPenalty).clamp(0.10, 1.0);
+      reliabilityScore = (smoothedOnTimeRate - qualityPenalty).clamp(0.10, 1.0);
     }
 
     // 4. Weighted Composite Utility

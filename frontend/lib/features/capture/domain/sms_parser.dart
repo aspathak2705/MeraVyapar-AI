@@ -1,3 +1,12 @@
+enum SmsLifecycleStatus {
+  settled,
+  pending,
+  failed,
+  refund,
+  reversal,
+  nonFinancial,
+}
+
 class ParsedSmsTransaction {
   final String amount;
   final int amountPaise;
@@ -10,6 +19,12 @@ class ParsedSmsTransaction {
   final bool isEligible;
   final String classification;
   final String? rejectionReason;
+  final SmsLifecycleStatus lifecycleStatus;
+  final double amountConfidence;
+  final double directionConfidence;
+  final double merchantConfidence;
+  final double lifecycleConfidence;
+  final double overallConfidence;
 
   const ParsedSmsTransaction({
     required this.amount,
@@ -23,6 +38,12 @@ class ParsedSmsTransaction {
     required this.isEligible,
     required this.classification,
     this.rejectionReason,
+    this.lifecycleStatus = SmsLifecycleStatus.settled,
+    this.amountConfidence = 1.0,
+    this.directionConfidence = 1.0,
+    this.merchantConfidence = 0.90,
+    this.lifecycleConfidence = 0.90,
+    this.overallConfidence = 0.90,
   });
 }
 
@@ -156,6 +177,12 @@ class SmsParser {
           isEligible: false,
           classification: 'OTP',
           rejectionReason: 'Security OTP verification code',
+          lifecycleStatus: SmsLifecycleStatus.nonFinancial,
+          amountConfidence: 0.0,
+          directionConfidence: 0.0,
+          merchantConfidence: 0.0,
+          lifecycleConfidence: 0.99,
+          overallConfidence: 0.0,
         );
       }
     }
@@ -179,6 +206,12 @@ class SmsParser {
         isEligible: false,
         classification: 'PROMO',
         rejectionReason: 'Promotional marketing message',
+        lifecycleStatus: SmsLifecycleStatus.nonFinancial,
+        amountConfidence: 0.0,
+        directionConfidence: 0.0,
+        merchantConfidence: 0.0,
+        lifecycleConfidence: 0.99,
+        overallConfidence: 0.0,
       );
     }
 
@@ -201,6 +234,12 @@ class SmsParser {
         isEligible: false,
         classification: 'PAYMENT_REQUEST',
         rejectionReason: 'Payment collect request; not settled',
+        lifecycleStatus: SmsLifecycleStatus.pending,
+        amountConfidence: 0.0,
+        directionConfidence: 0.0,
+        merchantConfidence: 0.0,
+        lifecycleConfidence: 0.95,
+        overallConfidence: 0.0,
       );
     }
 
@@ -222,6 +261,12 @@ class SmsParser {
         isEligible: false,
         classification: 'FAILED',
         rejectionReason: 'Failed or declined transaction at gateway',
+        lifecycleStatus: SmsLifecycleStatus.failed,
+        amountConfidence: 0.0,
+        directionConfidence: 0.0,
+        merchantConfidence: 0.0,
+        lifecycleConfidence: 0.99,
+        overallConfidence: 0.0,
       );
     }
 
@@ -252,6 +297,12 @@ class SmsParser {
         isEligible: false,
         classification: 'BALANCE_ONLY',
         rejectionReason: 'Balance inquiry notification',
+        lifecycleStatus: SmsLifecycleStatus.nonFinancial,
+        amountConfidence: 0.0,
+        directionConfidence: 0.0,
+        merchantConfidence: 0.0,
+        lifecycleConfidence: 0.99,
+        overallConfidence: 0.0,
       );
     }
 
@@ -269,12 +320,24 @@ class SmsParser {
       }
     }
 
-    // Handle reversal / refund keywords
-    if (lower.contains('refunded') ||
-        lower.contains('refund') ||
-        lower.contains('reversed') ||
-        lower.contains('reversal')) {
+    // Handle reversal / refund / pending keywords
+    SmsLifecycleStatus lifecycleStatus = SmsLifecycleStatus.settled;
+    double lifecycleConfidence = 0.95;
+
+    if (lower.contains('refunded') || lower.contains('refund')) {
+      lifecycleStatus = SmsLifecycleStatus.refund;
       rawDirection = 'credit';
+      lifecycleConfidence = 0.98;
+    } else if (lower.contains('reversed') || lower.contains('reversal')) {
+      lifecycleStatus = SmsLifecycleStatus.reversal;
+      rawDirection = 'credit';
+      lifecycleConfidence = 0.98;
+    } else if (lower.contains('pending') ||
+        lower.contains('processing') ||
+        lower.contains('in progress') ||
+        lower.contains('initiated')) {
+      lifecycleStatus = SmsLifecycleStatus.pending;
+      lifecycleConfidence = 0.90;
     }
 
     if (amountStr == null) return null;
@@ -283,6 +346,7 @@ class SmsParser {
 
     // 7. Extract Merchant / Counterparty
     String merchant = 'Unknown';
+    String merchantSource = 'unknown';
 
     // Priority A: "X paid you" / "X sent you"
     final paidYouRegex = RegExp(
@@ -293,6 +357,7 @@ class SmsParser {
 
     if (paidYouMatch != null) {
       merchant = paidYouMatch.group(1)!.trim();
+      merchantSource = 'paid_you';
     } else {
       // Priority B: UPI handle
       final upiMatch = _upiPattern.firstMatch(smsBody);
@@ -300,6 +365,7 @@ class SmsParser {
         final upiVal = upiMatch.group(1)!;
         if (!upiVal.toLowerCase().startsWith('ref')) {
           merchant = upiVal.contains('@') ? upiVal.split('@').first : upiVal;
+          merchantSource = 'upi';
         }
       }
 
@@ -311,6 +377,7 @@ class SmsParser {
         if (secondaryMatch != null &&
             secondaryMatch.group(1)?.trim().isNotEmpty == true) {
           merchant = secondaryMatch.group(1)!.trim();
+          merchantSource = 'pattern';
         } else if (primaryMatch != null &&
             primaryMatch.group(1)?.trim().isNotEmpty == true) {
           final cand = primaryMatch.group(1)!.trim();
@@ -322,6 +389,7 @@ class SmsParser {
               !lowerCand.contains('a/c') &&
               !lowerCand.contains('your')) {
             merchant = cand;
+            merchantSource = 'pattern';
           }
         }
       }
@@ -340,6 +408,7 @@ class SmsParser {
     for (final entry in _knownAliases.entries) {
       if (upperM == entry.key || words.contains(entry.key)) {
         merchant = entry.value;
+        merchantSource = 'alias';
         break;
       }
     }
@@ -378,6 +447,25 @@ class SmsParser {
 
     final canonicalType = rawDirection == 'credit' ? 'MONEY_IN' : 'MONEY_OUT';
 
+    // 10. Multi-Attribute Confidence Scoring
+    final double amountConfidence = (amountPaise > 0) ? 1.0 : 0.0;
+    final double directionConfidence = 0.95;
+    double merchantConfidence = 0.80;
+    if (merchantSource == 'alias') {
+      merchantConfidence = 1.0;
+    } else if (merchantSource == 'paid_you' || merchantSource == 'upi') {
+      merchantConfidence = 0.90;
+    } else if (merchant == 'Unknown') {
+      merchantConfidence = 0.20;
+    }
+
+    final double overallConfidence = double.parse((
+      (amountConfidence * 0.35) +
+      (directionConfidence * 0.35) +
+      (merchantConfidence * 0.15) +
+      (lifecycleConfidence * 0.15)
+    ).toStringAsFixed(2));
+
     return ParsedSmsTransaction(
       amount: amountStr,
       amountPaise: amountPaise,
@@ -389,6 +477,12 @@ class SmsParser {
       bankRefNo: bankRefNo,
       isEligible: true,
       classification: rawDirection == 'credit' ? 'CREDIT' : 'DEBIT',
+      lifecycleStatus: lifecycleStatus,
+      amountConfidence: amountConfidence,
+      directionConfidence: directionConfidence,
+      merchantConfidence: merchantConfidence,
+      lifecycleConfidence: lifecycleConfidence,
+      overallConfidence: overallConfidence,
     );
   }
 }

@@ -256,6 +256,19 @@ void main() {
       expect(parsed.type, 'MONEY_IN');
       expect(parsed.amountPaise, 35000);
       expect(parsed.merchant, 'Swiggy');
+      expect(parsed.lifecycleStatus, SmsLifecycleStatus.refund);
+      expect(parsed.lifecycleConfidence, 0.98);
+      expect(parsed.overallConfidence, greaterThanOrEqualTo(0.85));
+    });
+
+    test('Pending transaction SMS lifecycle status', () {
+      const sms = 'Rs 450.00 debited from A/c XX1234 for payment initiated, txn pending confirmation';
+      final parsed = SmsParser.parse(sms);
+
+      expect(parsed, isNotNull);
+      expect(parsed!.isEligible, isTrue);
+      expect(parsed.lifecycleStatus, SmsLifecycleStatus.pending);
+      expect(parsed.overallConfidence, greaterThanOrEqualTo(0.80));
     });
   });
 
@@ -487,6 +500,34 @@ void main() {
       expect(metrics.totalOutflowsInr, 500.00);
       expect(metrics.netCashMovementInr, 750.50);
       expect(metrics.transactionCount, 2);
+    });
+
+    test('Financial Integrity Gate blocks pending transactions from entering canonical ledger', () async {
+      final db = LocalDatabaseService.instance;
+      const pendingSms = 'Rs 450.00 debited from A/c XX1234 for payment initiated, txn pending confirmation Ref 998877';
+      final pendingParsed = SmsParser.parse(pendingSms)!;
+
+      final success = await SmsService.persistParsedSmsTransaction(
+        smsId: 'sms:HDFCBK:3:pending',
+        parsed: pendingParsed,
+        senderAddress: 'VM-HDFCBK',
+        occurredAt: DateTime.utc(2026, 11, 28, 11, 0),
+        rawBody: pendingSms,
+        dbService: db,
+      );
+
+      // Should return false (gated from canonical ledger)
+      expect(success, isFalse);
+
+      // Canonical transactions should remain untouched
+      final canonicalRows = testDriver.tables[LocalDatabaseSchema.tableCanonicalTransactions]!;
+      expect(canonicalRows.any((r) => r['transaction_reference'] == '998877'), isFalse);
+
+      // Candidate table MUST have the gated record with PENDING_CONFIRMATION status
+      final candidateRows = testDriver.tables[LocalDatabaseSchema.tableTransactionCandidates]!;
+      final gatedCandidate = candidateRows.firstWhere((r) => r['lifecycle_status'] == 'PENDING_CONFIRMATION');
+      expect(gatedCandidate['amount_minor_units'], 45000);
+      expect(gatedCandidate['lifecycle_status'], 'PENDING_CONFIRMATION');
     });
   });
 }

@@ -237,6 +237,15 @@ class SmsService {
         ? 'SMS from $senderAddress [Category: $assignedCategory]'
         : 'SMS from $senderAddress';
 
+    // Financial Integrity Gate:
+    // If pending or overall confidence is below conservative threshold (< 0.60),
+    // record to transaction candidates as PENDING_CONFIRMATION / REQUIRES_REVIEW
+    // and do NOT commit to canonical ledger.
+    final isGated = parsed.lifecycleStatus == SmsLifecycleStatus.pending || parsed.overallConfidence < 0.60;
+    final candidateStatus = isGated
+        ? (parsed.lifecycleStatus == SmsLifecycleStatus.pending ? 'PENDING_CONFIRMATION' : 'REQUIRES_REVIEW')
+        : 'PROMOTED';
+
     // 6. Persist to Evidence Metadata
     await driver.execute(
       '''
@@ -258,7 +267,7 @@ class SmsService {
       ],
     );
 
-    // 7. Persist to Transaction Candidates (lifecycle status: PROMOTED)
+    // 7. Persist to Transaction Candidates
     await driver.execute(
       '''
       INSERT OR IGNORE INTO ${LocalDatabaseSchema.tableTransactionCandidates} (
@@ -279,11 +288,16 @@ class SmsService {
         effectiveCounterparty,
         parsed.paymentMode,
         desc,
-        'PROMOTED',
+        candidateStatus,
         nowIso,
         nowIso,
       ],
     );
+
+    if (isGated) {
+      // Safely gated: candidate recorded for merchant audit/confirmation, canonical ledger untouched
+      return false;
+    }
 
     // 8. Persist to Canonical Transactions (Direct Ledger & Cash-Flow Integration)
     await driver.execute(

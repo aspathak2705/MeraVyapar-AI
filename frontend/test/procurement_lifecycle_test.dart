@@ -570,5 +570,114 @@ void main() {
       final allObs = await repo.getSupplierObligations(merchantId: testMerchantId);
       expect(allObs.length, greaterThanOrEqualTo(2));
     });
+
+    test('5. Intelligent Unit Normalization & Laplace-Smoothed Reliability Verification', () {
+      // Unit equivalence test
+      expect(QuotationComparisonEngine.normalizeUnit('kg'), 'kg');
+      expect(QuotationComparisonEngine.normalizeUnit('KGS'), 'kg');
+      expect(QuotationComparisonEngine.normalizeUnit('kilograms'), 'kg');
+      expect(QuotationComparisonEngine.normalizeUnit('tonnes'), 'ton');
+      expect(QuotationComparisonEngine.normalizeUnit('pcs'), 'pc');
+
+      // Quotations with synonymous units ('kg' vs 'kilograms') should be unit-compatible
+      final now = DateTime.now();
+      final quoteA = SupplierQuotationModel(
+        id: 'q_unit_a',
+        merchantId: testMerchantId,
+        supplierId: 's1',
+        supplierName: 'Vendor A',
+        itemName: 'Sugar',
+        quantity: 100,
+        unit: 'kg',
+        unitPriceMinorUnits: 4000,
+        gstRatePercent: 5.0,
+        totalLandedCostMinorUnits: 420000,
+        deliveryDays: 3,
+        paymentTerms: 'ADVANCE',
+        createdAt: now,
+      );
+      final quoteB = SupplierQuotationModel(
+        id: 'q_unit_b',
+        merchantId: testMerchantId,
+        supplierId: 's2',
+        supplierName: 'Vendor B',
+        itemName: 'Sugar',
+        quantity: 100,
+        unit: 'kilograms',
+        unitPriceMinorUnits: 3900,
+        gstRatePercent: 5.0,
+        totalLandedCostMinorUnits: 409500,
+        deliveryDays: 5,
+        paymentTerms: 'ADVANCE',
+        createdAt: now,
+      );
+
+      final resultSameUnit = QuotationComparisonEngine.compare([quoteA, quoteB], requiredUnit: 'kg');
+      expect(resultSameUnit.hasIncompatibleUnits, isFalse);
+
+      // Incompatible units ('kg' vs 'litres')
+      final quoteC = SupplierQuotationModel(
+        id: 'q_unit_c',
+        merchantId: testMerchantId,
+        supplierId: 's3',
+        supplierName: 'Vendor C',
+        itemName: 'Sugar',
+        quantity: 100,
+        unit: 'litres',
+        unitPriceMinorUnits: 3900,
+        gstRatePercent: 5.0,
+        totalLandedCostMinorUnits: 409500,
+        deliveryDays: 5,
+        paymentTerms: 'ADVANCE',
+        createdAt: now,
+      );
+      final resultDiffUnit = QuotationComparisonEngine.compare([quoteA, quoteC], requiredUnit: 'kg');
+      expect(resultDiffUnit.hasIncompatibleUnits, isTrue);
+
+      // Laplace Smoothing verification:
+      // Single order supplier (1 order, 1 on-time):
+      // Without smoothing: 100%. With Laplace (alpha=2, mu0=0.5): (1+1)/(1+2) = 0.667.
+      // Veteran supplier (20 orders, 19 on-time):
+      // With Laplace: (19+1)/(20+2) = 20/22 = 0.909.
+      // Veteran should score HIGHER reliability than single-order newcomer.
+      const singleOrderMemory = SupplierMemoryModel(
+        supplierId: 's_new',
+        supplierName: 'New Vendor',
+        hasHistory: true,
+        totalOrdersCompleted: 1,
+        onTimeDeliveries: 1,
+      );
+      const veteranMemory = SupplierMemoryModel(
+        supplierId: 's_vet',
+        supplierName: 'Veteran Vendor',
+        hasHistory: true,
+        totalOrdersCompleted: 20,
+        onTimeDeliveries: 19,
+      );
+
+      final prefs = ProcurementLearningPreferenceModel(
+        merchantId: 'test_m',
+        priceWeight: 0.20,
+        reliabilityWeight: 0.70,
+        leadTimeWeight: 0.10,
+        lastUpdatedAt: DateTime.now(),
+      );
+
+      final scoreNew = ProcurementLearningEngine.calculateUtilityScore(
+        quote: quoteA,
+        allQuotes: [quoteA],
+        supplierMemory: singleOrderMemory,
+        preferences: prefs,
+      );
+
+      final scoreVet = ProcurementLearningEngine.calculateUtilityScore(
+        quote: quoteA,
+        allQuotes: [quoteA],
+        supplierMemory: veteranMemory,
+        preferences: prefs,
+      );
+
+      expect(scoreVet, greaterThan(scoreNew));
+    });
   });
 }

@@ -49,6 +49,55 @@ class QuotationComparisonResult {
 
 /// Deterministic on-device engine for multi-attribute supplier quote comparison.
 class QuotationComparisonEngine {
+  /// Canonical unit equivalence dictionary
+  static final Map<String, String> _unitEquivalences = {
+    'kg': 'kg',
+    'kgs': 'kg',
+    'kilogram': 'kg',
+    'kilograms': 'kg',
+    'kilo': 'kg',
+    'g': 'g',
+    'gm': 'g',
+    'gms': 'g',
+    'gram': 'g',
+    'grams': 'g',
+    'ton': 'ton',
+    'tons': 'ton',
+    'tonne': 'ton',
+    'tonnes': 'ton',
+    'mt': 'ton',
+    'pc': 'pc',
+    'pcs': 'pc',
+    'piece': 'pc',
+    'pieces': 'pc',
+    'nos': 'pc',
+    'no': 'pc',
+    'unit': 'pc',
+    'units': 'pc',
+    'ltr': 'ltr',
+    'litre': 'ltr',
+    'litres': 'ltr',
+    'liter': 'ltr',
+    'liters': 'ltr',
+    'l': 'ltr',
+    'm': 'm',
+    'meter': 'm',
+    'meters': 'm',
+    'metre': 'm',
+    'metres': 'm',
+    'box': 'box',
+    'boxes': 'box',
+    'pkt': 'box',
+    'packet': 'box',
+    'packets': 'box',
+  };
+
+  /// Normalize raw unit strings to canonical base unit
+  static String normalizeUnit(String unit) {
+    final clean = unit.trim().toLowerCase();
+    return _unitEquivalences[clean] ?? clean;
+  }
+
   /// Compare 2 or more quotations for the same purchase request.
   static QuotationComparisonResult compare(
     List<SupplierQuotationModel> quotes, {
@@ -64,9 +113,9 @@ class QuotationComparisonEngine {
       );
     }
 
-    // 1. Detect unit compatibility
-    final firstUnit = (requiredUnit ?? quotes.first.unit).trim().toLowerCase();
-    final unitMismatchExists = quotes.any((q) => q.unit.trim().toLowerCase() != firstUnit);
+    // 1. Detect unit compatibility with canonical normalization
+    final firstUnit = normalizeUnit(requiredUnit ?? quotes.first.unit);
+    final unitMismatchExists = quotes.any((q) => normalizeUnit(q.unit) != firstUnit);
 
     // 2. Detect specification conflicts
     final firstSpec = (requiredSpecification ?? quotes.first.specification ?? '').trim().toLowerCase();
@@ -122,7 +171,7 @@ class QuotationComparisonEngine {
 
     // Determine minimum landed cost and fastest delivery days among unit-compatible quotes
     final comparableQuotes = unitMismatchExists
-        ? quotes.where((q) => q.unit.trim().toLowerCase() == firstUnit).toList()
+        ? quotes.where((q) => normalizeUnit(q.unit) == firstUnit).toList()
         : quotes;
 
     final minCost = comparableQuotes.isNotEmpty
@@ -136,7 +185,7 @@ class QuotationComparisonEngine {
     String? fastestDeliveryId;
 
     for (final q in quotes) {
-      final isUnitOk = q.unit.trim().toLowerCase() == firstUnit;
+      final isUnitOk = normalizeUnit(q.unit) == firstUnit;
       final isLowest = isUnitOk && (q.totalLandedCostMinorUnits == minCost);
       final isFastest = q.deliveryDays == minDelivery;
 
