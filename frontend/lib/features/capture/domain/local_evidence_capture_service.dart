@@ -698,16 +698,30 @@ class LocalEvidenceCaptureService {
     );
 
     // If merchant explicitly requested historical propagation, update previous canonical transactions
+    // without altering amount_minor_units, transaction_type, or occurred_at.
     if (applyToHistorical) {
-      await driver.execute(
+      final matchingRows = await driver.query(
         '''
-        UPDATE ${LocalDatabaseSchema.tableCanonicalTransactions}
-        SET counterparty_name = ?,
-            description = description || ' [Category: ' || ? || ']'
-        WHERE merchant_id = ? AND LOWER(counterparty_name) = ?
+        SELECT id, description FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
+        WHERE merchant_id = ? AND LOWER(COALESCE(counterparty_name, '')) = ?
         ''',
-        [normalizedName.trim(), assignedCategory.trim(), merchantId, cleanAlias],
+        [merchantId, cleanAlias],
       );
+      final tagRegex = RegExp(r'\s*\[Category:\s*[A-Z0-9_]+\]');
+      for (final row in matchingRows) {
+        final baseDesc = (row['description'] as String? ?? '').replaceAll(tagRegex, '').trim();
+        final newDesc = baseDesc.isEmpty
+            ? '[Category: ${assignedCategory.trim()}]'
+            : '$baseDesc [Category: ${assignedCategory.trim()}]';
+        await driver.execute(
+          '''
+          UPDATE ${LocalDatabaseSchema.tableCanonicalTransactions}
+          SET counterparty_name = ?, description = ?
+          WHERE id = ? AND merchant_id = ?
+          ''',
+          [normalizedName.trim(), newDesc, row['id'], merchantId],
+        );
+      }
     }
   }
 }

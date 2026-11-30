@@ -199,13 +199,53 @@ class CategoryEngine {
     },
   ];
 
-  /// Categorize transaction based on 4-tier hierarchical decision engine.
+  static const List<String> availableCategories = [
+    'GROCERIES',
+    'FOOD_DINING',
+    'FUEL',
+    'UTILITIES',
+    'HEALTHCARE',
+    'TRAVEL',
+    'SHOPPING',
+    'ENTERTAINMENT',
+    'SALARY',
+    'RENT',
+    'INVESTMENT',
+    'LOAN_EMI',
+    'INSURANCE',
+    'TAX',
+    'BANK_CHARGES',
+    'CASH_WITHDRAWAL',
+    'EDUCATION',
+    'REFUND',
+    'TRANSFER',
+    'OTHER_EXPENSE',
+  ];
+
+  /// Categorize transaction based on 4-tier hierarchical decision engine (+ Tier 0 merchant override).
   static CategorizedResult categorize({
     String? merchant,
     String? description,
     String? rawText,
     String? paymentMode,
   }) {
+    // -------------------------------------------------------------
+    // Tier 0: Explicit Merchant Override Tag ([Category: <CATEGORY>])
+    // -------------------------------------------------------------
+    if (description != null) {
+      final overrideMatch = RegExp(r'\[Category:\s*([A-Z0-9_]+)\]').firstMatch(description);
+      if (overrideMatch != null) {
+        final overrideCat = overrideMatch.group(1)!;
+        return CategorizedResult(
+          category: overrideCat,
+          confidence: 1.0,
+          tier: 'TIER_0_MERCHANT_OVERRIDE',
+          matchedKeywords: [overrideCat],
+          explanation: 'Merchant-assigned category override',
+        );
+      }
+    }
+
     final cleanMerchant = (merchant ?? '').trim().toLowerCase();
     final cleanDesc = (description ?? '').trim().toLowerCase();
     final cleanRaw = (rawText ?? '').trim().toLowerCase();

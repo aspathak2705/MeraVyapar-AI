@@ -153,6 +153,13 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
                         Expanded(
                           child: Text(req.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                         ),
+                        if (req.status == 'OPEN')
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            tooltip: 'Edit Requirement',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => _showEditRequestDialog(context, repo, req),
+                          ),
                         Chip(
                           label: Text(req.status, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
                           backgroundColor: req.status == 'OPEN' ? Colors.blue.withValues(alpha: 0.1) : Colors.green.withValues(alpha: 0.1),
@@ -1372,6 +1379,76 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
               }
             },
             child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showEditRequestDialog(
+    BuildContext context,
+    LocalProcurementRepository repo,
+    PurchaseRequestModel req,
+  ) {
+    final titleCtrl = TextEditingController(text: req.title);
+    final itemCtrl = TextEditingController(text: req.itemName);
+    final qtyCtrl = TextEditingController(text: req.quantity.toString());
+    final unitCtrl = TextEditingController(text: req.unit);
+    final specCtrl = TextEditingController(text: req.gradeSpec ?? '');
+    final dimCtrl = TextEditingController(text: req.dimensions ?? '');
+    final timelineCtrl = TextEditingController(text: req.deliveryTimeline ?? '');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Edit Purchase Request'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Request Title')),
+              const SizedBox(height: 8),
+              TextField(controller: itemCtrl, decoration: const InputDecoration(labelText: 'Item Name')),
+              const SizedBox(height: 8),
+              TextField(controller: qtyCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Quantity')),
+              const SizedBox(height: 8),
+              TextField(controller: unitCtrl, decoration: const InputDecoration(labelText: 'Unit (e.g. kg, bags, pcs)')),
+              const SizedBox(height: 8),
+              TextField(controller: specCtrl, decoration: const InputDecoration(labelText: 'Grade / Specification (optional)')),
+              const SizedBox(height: 8),
+              TextField(controller: dimCtrl, decoration: const InputDecoration(labelText: 'Dimensions / Pack Size (optional)')),
+              const SizedBox(height: 8),
+              TextField(controller: timelineCtrl, decoration: const InputDecoration(labelText: 'Delivery Timeline (optional)')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () async {
+              final item = itemCtrl.text.trim();
+              final title = titleCtrl.text.trim().isEmpty ? item : titleCtrl.text.trim();
+              final qty = double.tryParse(qtyCtrl.text.trim());
+              final unit = unitCtrl.text.trim();
+              if (item.isEmpty || qty == null || qty <= 0 || unit.isEmpty) {
+                return;
+              }
+              await repo.updatePurchaseRequest(
+                id: req.id,
+                merchantId: widget.merchantId,
+                title: title,
+                itemName: item,
+                quantity: qty,
+                unit: unit,
+                gradeSpec: specCtrl.text.trim(),
+                dimensions: dimCtrl.text.trim(),
+                deliveryTimeline: timelineCtrl.text.trim(),
+                notes: req.notes,
+              );
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (mounted) setState(() {});
+            },
+            child: const Text('Save Changes'),
           ),
         ],
       ),

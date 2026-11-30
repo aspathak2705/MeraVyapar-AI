@@ -168,6 +168,54 @@ class LocalProcurementRepository {
     return pr;
   }
 
+  /// Update an existing saved purchase request without disturbing linked quotations or POs.
+  Future<void> updatePurchaseRequest({
+    required String id,
+    required String merchantId,
+    required String title,
+    required String itemName,
+    required double quantity,
+    required String unit,
+    String? gradeSpec,
+    String? dimensions,
+    String? deliveryTimeline,
+    String? notes,
+  }) async {
+    final driver = _dbService.driver;
+    if (driver == null) throw StateError('Local database driver not initialized');
+    if (quantity <= 0) throw ArgumentError('Quantity must be greater than zero');
+
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    await driver.execute(
+      '''
+      UPDATE ${LocalDatabaseSchema.tablePurchaseRequests}
+      SET title = ?,
+          item_name = ?,
+          quantity = ?,
+          unit = ?,
+          grade_spec = ?,
+          dimensions = ?,
+          delivery_timeline = ?,
+          notes = ?,
+          updated_at = ?
+      WHERE id = ? AND merchant_id = ?
+      ''',
+      [
+        title.trim(),
+        itemName.trim(),
+        quantity,
+        unit.trim(),
+        gradeSpec?.trim().isEmpty == true ? null : gradeSpec?.trim(),
+        dimensions?.trim().isEmpty == true ? null : dimensions?.trim(),
+        deliveryTimeline?.trim().isEmpty == true ? null : deliveryTimeline?.trim(),
+        notes?.trim().isEmpty == true ? null : notes?.trim(),
+        nowIso,
+        id,
+        merchantId,
+      ],
+    );
+  }
+
   // -------------------------------------------------------------
   // Supplier Quotations
   // -------------------------------------------------------------

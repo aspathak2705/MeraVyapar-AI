@@ -144,6 +144,88 @@ class LocalReconciliationEngine {
     );
   }
 
+  /// Runs a deterministic local reconciliation pass over unconfirmed candidates,
+  /// linking exact canonical matches without modifying monetary amounts or auto-committing
+  /// low-confidence candidates.
+  Future<ReconciliationResult> runReconciliationPass({
+    required String merchantId,
+  }) async {
+    final driver = _dbService.driver;
+    if (driver == null) throw StateError('Local database driver not initialized');
+
+    final candRows = await driver.query(
+      '''
+      SELECT * FROM ${LocalDatabaseSchema.tableTransactionCandidates}
+      WHERE merchant_id = ?
+        AND lifecycle_status IN ('PENDING_CONFIRMATION', 'REQUIRES_REVIEW', 'STAGED', 'PROMOTED')
+        AND reconciliation_match_id IS NULL
+      ORDER BY created_at ASC
+      LIMIT 100
+      ''',
+      [merchantId],
+    );
+
+    final matches = <ReconciliationMatch>[];
+    int autoReconciledCount = 0;
+    int reviewRequiredCount = 0;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+
+    for (final row in candRows) {
+      final minor = row['amount_minor_units'] as int?;
+      final candidate = TransactionCandidateModel(
+        id: row['id'] as String,
+        merchantId: row['merchant_id'] as String,
+        primaryEvidenceId: row['primary_evidence_id'] as String? ?? '',
+        transactionType: row['transaction_type'] as String? ?? 'UNKNOWN',
+        amount: minor != null ? (minor / 100.0).toStringAsFixed(2) : null,
+        currency: row['currency'] as String? ?? 'INR',
+        transactionTimestamp: row['transaction_timestamp'] as String?,
+        counterpartyName: row['counterparty_name'] as String?,
+        paymentMode: row['payment_mode'] as String? ?? 'UNKNOWN',
+        description: row['description'] as String?,
+        normalizationStatus: row['lifecycle_status'] as String? ?? 'STAGED',
+        reviewStatus: row['lifecycle_status'] == 'REQUIRES_REVIEW' ? 'REQUIRED' : 'NOT_REQUIRED',
+      );
+
+      final match = await evaluateCandidate(
+        merchantId: merchantId,
+        candidate: candidate,
+      );
+      matches.add(match);
+
+      if (match.type == MatchType.exact && match.existingTransaction != null) {
+        final canonicalId = match.existingTransaction!.id;
+        await driver.transaction((txn) async {
+          await txn.execute(
+            '''
+            UPDATE ${LocalDatabaseSchema.tableTransactionCandidates}
+            SET lifecycle_status = 'RECONCILED', reconciliation_match_id = ?, updated_at = ?
+            WHERE id = ? AND merchant_id = ?
+            ''',
+            [canonicalId, nowIso, candidate.id, merchantId],
+          );
+          await txn.execute(
+            '''
+            UPDATE ${LocalDatabaseSchema.tableCanonicalTransactions}
+            SET reconciliation_status = 'RECONCILED'
+            WHERE id = ? AND merchant_id = ? AND reconciliation_status IN ('UNRESOLVED', 'SETTLED')
+            ''',
+            [canonicalId, merchantId],
+          );
+        });
+        autoReconciledCount++;
+      } else {
+        reviewRequiredCount++;
+      }
+    }
+
+    return ReconciliationResult(
+      matches: matches,
+      autoReconciledCount: autoReconciledCount,
+      reviewRequiredCount: reviewRequiredCount,
+    );
+  }
+
   /// Confirm candidate into canonical ledger atomically with cross-evidence idempotency protection.
   /// Updates candidate lifecycle state in SQLite.
   Future<CanonicalTransactionModel> confirmCandidateIntoLedger({

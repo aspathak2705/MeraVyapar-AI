@@ -8,12 +8,98 @@ import '../domain/category_engine.dart';
 class CanonicalTransactionDetailScreen extends StatelessWidget {
   final CanonicalTransactionModel transaction;
   final VoidCallback? onBack;
+  final Future<void> Function(
+    String normalizedName,
+    String assignedCategory,
+    bool applyToHistorical,
+  )? onCorrectCategory;
 
   const CanonicalTransactionDetailScreen({
     super.key,
     required this.transaction,
     this.onBack,
+    this.onCorrectCategory,
   });
+
+  void _showCategoryCorrectionDialog(BuildContext context, String currentCategory) {
+    final partyCtrl = TextEditingController(
+      text: transaction.counterpartyName ?? 'Unknown',
+    );
+    String selectedCategory = CategoryEngine.availableCategories.contains(currentCategory)
+        ? currentCategory
+        : 'OTHER_EXPENSE';
+    bool applyToHistorical = true;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Correct Category & Party'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: partyCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Counterparty / Merchant Name',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedCategory,
+                  decoration: const InputDecoration(
+                    labelText: 'Category',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: CategoryEngine.availableCategories
+                      .map((cat) => DropdownMenuItem(
+                            value: cat,
+                            child: Text(cat.replaceAll('_', ' ')),
+                          ))
+                      .toList(),
+                  onChanged: (val) {
+                    if (val != null) setDialogState(() => selectedCategory = val);
+                  },
+                ),
+                const SizedBox(height: 10),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: applyToHistorical,
+                  onChanged: (v) => setDialogState(() => applyToHistorical = v ?? true),
+                  title: const Text(
+                    'Apply to past entries from this party',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                  subtitle: const Text(
+                    'Amounts and dates remain untouched.',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final cleanName = partyCtrl.text.trim();
+                if (cleanName.isEmpty) return;
+                Navigator.of(ctx).pop();
+                await onCorrectCategory?.call(cleanName, selectedCategory, applyToHistorical);
+              },
+              child: const Text('Save Correction'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -239,6 +325,21 @@ class CanonicalTransactionDetailScreen extends StatelessWidget {
                         catResult.explanation,
                         style: const TextStyle(fontSize: 12, color: AppColors.lightTextSecondary),
                       ),
+                      if (onCorrectCategory != null) ...[
+                        const SizedBox(height: 10),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.edit_outlined, size: 15),
+                            label: const Text('Correct Category / Party', style: TextStyle(fontSize: 12)),
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              minimumSize: const Size(0, 34),
+                            ),
+                            onPressed: () => _showCategoryCorrectionDialog(context, catResult.category),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

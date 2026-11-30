@@ -15,8 +15,10 @@ import '../../features/capture/data/capture_repository.dart';
 import '../../features/intelligence/data/intelligence_repository.dart';
 import '../../features/actions/data/action_repository.dart';
 import '../../features/home/presentation/home_shell_screen.dart';
+import '../../features/transactions/domain/canonical_transaction_model.dart';
 import '../../features/transactions/presentation/canonical_transactions_screen.dart';
 import '../../features/transactions/presentation/canonical_transaction_detail_screen.dart';
+import '../../features/reconciliation/domain/local_reconciliation_engine.dart';
 import '../../features/memory/presentation/financial_relationships_screen.dart';
 import '../../features/memory/presentation/counterparty_detail_screen.dart';
 import '../../features/memory/presentation/payment_promises_screen.dart';
@@ -569,7 +571,8 @@ class _AppRouterState extends ConsumerState<AppRouter>
             return CanonicalTransactionsScreen(
               transactions: txs,
               isLoading: snapshot.connectionState == ConnectionState.waiting,
-              onRunReconciliation: () {},
+              onRunReconciliation: () =>
+                  _runPassbookReconciliation(context, merchantId),
               onTransactionTap: (tx) =>
                   _navigateTo('/transactions/detail', {'tx': tx}),
               onBack: _popRoute,
@@ -582,9 +585,59 @@ class _AppRouterState extends ConsumerState<AppRouter>
         );
 
       case '/transactions/detail':
+        final CanonicalTransactionModel tx = _routeArgs['tx'];
         return CanonicalTransactionDetailScreen(
-          transaction: _routeArgs['tx'],
+          transaction: tx,
           onBack: _popRoute,
+          onCorrectCategory: (normalizedName, assignedCategory, applyToHistorical) async {
+            final rawAlias = tx.counterpartyName?.trim().isNotEmpty == true
+                ? tx.counterpartyName!
+                : normalizedName;
+            final captureService = ref.read(localEvidenceCaptureServiceProvider);
+            await captureService.recordCounterpartyOverride(
+              merchantId: merchantId,
+              rawAlias: rawAlias,
+              normalizedName: normalizedName,
+              assignedCategory: assignedCategory,
+              applyToHistorical: applyToHistorical,
+            );
+            // Update local transaction view without mutating amount, type, or date
+            final tagRegex = RegExp(r'\s*\[Category:\s*[A-Z0-9_]+\]');
+            final baseDesc = (tx.description ?? '').replaceAll(tagRegex, '').trim();
+            final updatedDesc = baseDesc.isEmpty
+                ? '[Category: $assignedCategory]'
+                : '$baseDesc [Category: $assignedCategory]';
+            final updatedTx = CanonicalTransactionModel(
+              id: tx.id,
+              merchantId: tx.merchantId,
+              amount: tx.amount,
+              currency: tx.currency,
+              transactionType: tx.transactionType,
+              paymentMode: tx.paymentMode,
+              counterpartyName: normalizedName,
+              transactionReference: tx.transactionReference,
+              description: updatedDesc,
+              occurredAt: tx.occurredAt,
+              reconciliationStatus: tx.reconciliationStatus,
+              sourceType: tx.sourceType,
+              sourceProvider: tx.sourceProvider,
+              isSimulated: tx.isSimulated,
+              candidateLinks: tx.candidateLinks,
+            );
+            ref.invalidate(financialPositionMetricsProvider);
+            ref.invalidate(dailyExpensePointsProvider);
+            ref.invalidate(weeklyExpenseBreakdownProvider);
+            ref.invalidate(topCounterpartiesProvider);
+            if (mounted) {
+              setState(() => _routeArgs['tx'] = updatedTx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Category saved: ${assignedCategory.replaceAll('_', ' ')}'),
+                  duration: const Duration(seconds: 2),
+                ),
+              );
+            }
+          },
         );
 
       case '/relationships':
@@ -728,6 +781,46 @@ class _AppRouterState extends ConsumerState<AppRouter>
       _routeArgs.clear();
       _errorMessage = null;
     });
+  }
+
+  Future<void> _runPassbookReconciliation(
+    BuildContext context,
+    String merchantId,
+  ) async {
+    try {
+      final queueCommitted = await SmsService.processPendingQueue();
+      final result = await LocalReconciliationEngine()
+          .runReconciliationPass(merchantId: merchantId);
+
+      ref.invalidate(financialPositionMetricsProvider);
+      ref.invalidate(dailyExpensePointsProvider);
+      ref.invalidate(weeklyExpenseBreakdownProvider);
+      ref.invalidate(cashFlowForecastProvider);
+      ref.invalidate(topCounterpartiesProvider);
+
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Reconciliation complete: ${result.autoReconciledCount} matched'
+              '${queueCommitted > 0 ? ", $queueCommitted SMS committed" : ""}'
+              '${result.reviewRequiredCount > 0 ? ", ${result.reviewRequiredCount} need review" : ""}.',
+            ),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Reconciliation failed: ${e.runtimeType}'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    }
   }
 
   void _showManualEntryDialog(

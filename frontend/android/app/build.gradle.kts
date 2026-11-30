@@ -1,8 +1,27 @@
+import java.util.Properties
+import org.gradle.api.GradleException
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+}
+
+fun resolveSigningValue(propKey: String, envKey: String): String? {
+    val propVal = keystoreProperties.getProperty(propKey)?.trim()
+    if (!propVal.isNullOrEmpty()) return propVal
+    val envVal = System.getenv(envKey)?.trim()
+    return if (!envVal.isNullOrEmpty()) envVal else null
+}
+
+val prodApplicationId = resolveSigningValue("applicationId", "ANDROID_APPLICATION_ID")
+    ?: "com.example.frontend"
 
 android {
     namespace = "com.example.frontend"
@@ -15,28 +34,23 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.frontend"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        // Production Application ID must be supplied via ANDROID_APPLICATION_ID or android/key.properties
+        // before public Play Store distribution (com.example.frontend is a non-distributable placeholder).
+        applicationId = prodApplicationId
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+            val keystorePath = resolveSigningValue("storeFile", "ANDROID_KEYSTORE_PATH")
             if (keystorePath != null && file(keystorePath).exists()) {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
-                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                storePassword = resolveSigningValue("storePassword", "ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = resolveSigningValue("keyAlias", "ANDROID_KEY_ALIAS")
+                keyPassword = resolveSigningValue("keyPassword", "ANDROID_KEY_PASSWORD")
             }
         }
     }
@@ -44,7 +58,30 @@ android {
     buildTypes {
         release {
             val releaseSigning = signingConfigs.getByName("release")
-            signingConfig = if (releaseSigning.storeFile != null) releaseSigning else signingConfigs.getByName("debug")
+            val isReleaseTask = gradle.startParameter.taskNames.any {
+                it.contains("release", ignoreCase = true)
+            }
+            if (isReleaseTask) {
+                if (applicationId == "com.example.frontend") {
+                    throw GradleException(
+                        "Release build blocked: placeholder applicationId 'com.example.frontend' is active. " +
+                            "Set ANDROID_APPLICATION_ID or applicationId in android/key.properties."
+                    )
+                }
+                if (releaseSigning.storeFile == null ||
+                    !releaseSigning.storeFile!!.exists() ||
+                    releaseSigning.storePassword.isNullOrEmpty() ||
+                    releaseSigning.keyAlias.isNullOrEmpty() ||
+                    releaseSigning.keyPassword.isNullOrEmpty()
+                ) {
+                    throw GradleException(
+                        "Release build blocked: production release signing is not configured. " +
+                            "Provide android/key.properties or ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, " +
+                            "ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD. Debug keystore fallback is disabled."
+                    )
+                }
+            }
+            signingConfig = releaseSigning
         }
     }
 }
