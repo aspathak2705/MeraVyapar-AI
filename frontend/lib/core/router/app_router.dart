@@ -87,7 +87,15 @@ class _AppRouterState extends ConsumerState<AppRouter>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      SmsService().resume();
+      SmsService().resume().then((newlyCommitted) {
+        if (newlyCommitted > 0 && mounted) {
+          ref.invalidate(financialPositionMetricsProvider);
+          ref.invalidate(dailyExpensePointsProvider);
+          ref.invalidate(weeklyExpenseBreakdownProvider);
+          ref.invalidate(cashFlowForecastProvider);
+          ref.invalidate(topCounterpartiesProvider);
+        }
+      });
     }
   }
 

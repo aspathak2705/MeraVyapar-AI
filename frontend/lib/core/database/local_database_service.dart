@@ -62,8 +62,8 @@ class LocalDatabaseService {
         : 0;
 
     if (currentDbVersion == 0) {
-      // Fresh install: execute full V8 schema atomically
-      for (final sql in LocalDatabaseSchema.createStatementsV8) {
+      // Fresh install: execute full V9 schema atomically
+      for (final sql in LocalDatabaseSchema.createStatementsV9) {
         await _activeDriver!.execute(sql);
       }
       await _activeDriver!.execute('PRAGMA user_version = ${LocalDatabaseSchema.version};');
@@ -111,6 +111,15 @@ class LocalDatabaseService {
             await txn.execute(sql);
           }
           await txn.execute('PRAGMA user_version = 8;');
+        });
+      }
+      if (currentDbVersion < 9) {
+        // Upgrade to V9 (durable local SMS processing queue & incremental sync checkpoints)
+        await _activeDriver!.transaction((txn) async {
+          for (final sql in LocalDatabaseSchema.smsCaptureStatementsV9) {
+            await txn.execute(sql);
+          }
+          await txn.execute('PRAGMA user_version = 9;');
         });
       }
     }

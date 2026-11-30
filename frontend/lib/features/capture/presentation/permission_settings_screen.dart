@@ -452,7 +452,7 @@ class _PermissionSettingsScreenState extends State<PermissionSettingsScreen> {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Reads incoming transactional bank and UPI SMS messages and recovers missed transactions from the past 30 days. Stored strictly in local SQLite as canonical cash flow.',
+              'Captures eligible bank and UPI SMS messages locally with incremental checkpoints. Raw SMS text is minimized after processing; only verified ledger entries stay in local SQLite.',
               style: TextStyle(fontSize: 12, color: Color(0xFF64748B), height: 1.35),
             ),
             const SizedBox(height: 12),
@@ -494,7 +494,7 @@ class _PermissionSettingsScreenState extends State<PermissionSettingsScreen> {
                         : () async {
                             setState(() => _isSyncingSms = true);
                             try {
-                              await _smsService.syncInbox();
+                              await _smsService.syncInbox(fullRecovery: true);
                               if (mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(

@@ -3,7 +3,7 @@
 /// Preserves financial precision using integer minor units (paise: 1 INR = 100 paise)
 /// and ISO-8601 UTC timestamp strings.
 class LocalDatabaseSchema {
-  static const int version = 8;
+  static const int version = 9;
   static const String databaseFileName = 'meravyapar_local.db';
 
   // Table Names
@@ -39,6 +39,10 @@ class LocalDatabaseSchema {
   // Local Procurement Learning & Feedback Tables (Additive V8)
   static const String tableProcurementLearningRecords = 'procurement_learning_records';
   static const String tableProcurementLearningPreferences = 'procurement_learning_preferences';
+
+  // Durable Local SMS Processing Queue & Incremental Sync Checkpoints (Additive V9)
+  static const String tableSmsProcessingQueue = 'sms_processing_queue';
+  static const String tableSmsSyncCheckpoints = 'sms_sync_checkpoints';
 
   // SQL DDL statements for version 3
   static const List<String> createStatementsV3 = [
@@ -511,5 +515,45 @@ class LocalDatabaseSchema {
   static List<String> get createStatementsV8 => [
         ...createStatementsV7,
         ...procurementLearningStatementsV8,
+      ];
+
+  // SQL DDL statements for version 9 (Durable Local SMS Processing Queue & Checkpoints)
+  static const List<String> smsCaptureStatementsV9 = [
+    '''
+    CREATE TABLE IF NOT EXISTS $tableSmsProcessingQueue (
+      id TEXT PRIMARY KEY,
+      merchant_id TEXT NOT NULL,
+      message_identity TEXT UNIQUE NOT NULL,
+      sender_address TEXT,
+      evidence_fingerprint TEXT NOT NULL,
+      message_timestamp_ms INTEGER NOT NULL,
+      raw_body TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      retry_count INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      associated_tx_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (merchant_id) REFERENCES $tableMerchantProfile(id) ON DELETE RESTRICT
+    );
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS idx_sms_queue_merchant_status
+    ON $tableSmsProcessingQueue(merchant_id, status, retry_count);
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS $tableSmsSyncCheckpoints (
+      merchant_id TEXT PRIMARY KEY,
+      last_synced_timestamp_ms INTEGER NOT NULL DEFAULT 0,
+      last_processed_at TEXT NOT NULL,
+      FOREIGN KEY (merchant_id) REFERENCES $tableMerchantProfile(id) ON DELETE RESTRICT
+    );
+    '''
+  ];
+
+  /// Combined creation statements for fresh installations (V9)
+  static List<String> get createStatementsV9 => [
+        ...createStatementsV8,
+        ...smsCaptureStatementsV9,
       ];
 }
