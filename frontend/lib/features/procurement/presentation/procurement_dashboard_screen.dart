@@ -8,7 +8,6 @@ import '../domain/procurement_models.dart';
 import '../domain/quotation_comparison_engine.dart';
 import '../domain/negotiation_intelligence_engine.dart';
 import '../domain/procurement_voice_assistant.dart';
-import '../domain/procurement_learning_engine.dart';
 
 class ProcurementDashboardScreen extends ConsumerStatefulWidget {
   final String merchantId;
@@ -935,10 +934,6 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
               ),
             ],
           );
-        },
-      ),
-    );
-  }
         },
       ),
     );

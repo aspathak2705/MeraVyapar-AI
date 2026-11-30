@@ -1,6 +1,4 @@
-import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:crypto/crypto.dart';
 import 'package:frontend/core/database/local_database_service.dart';
 import 'package:frontend/core/database/local_database_schema.dart';
 import 'package:frontend/features/capture/domain/sms_parser.dart';

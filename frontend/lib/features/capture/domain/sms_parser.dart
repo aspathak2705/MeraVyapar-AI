@@ -53,7 +53,7 @@ class SmsParser {
       // Credit: verb-first (credited, received, deposited, paid you, sent you, refunded, reversed)
       // Supports prefix (Rs. 500, ₹500, INR 500) and postfix (500.00 INR, 500 Rs)
       'pattern': RegExp(
-        r'(?:credited|received|credit\s+of|deposited|paid\s+you|sent\s+you|refunded|reversed).{0,25}?(?:(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹))',
+        r'(?:credited|received|credit\s+of|deposited|paid\s+you|sent\s+you|refunded|reversed).{0,35}?(?:(?:Rs\.?|INR|₹)\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹))',
         caseSensitive: false,
       ),
       'type': 'credit',
@@ -61,15 +61,23 @@ class SmsParser {
     {
       // Credit: amount-first
       'pattern': RegExp(
-        r'(?:(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹)).{0,50}?(?:credited|received|deposited|refunded|reversed)',
+        r'(?:(?:Rs\.?|INR|₹)\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹)).{0,50}?(?:credited|received|deposited|refunded|reversed)',
         caseSensitive: false,
       ),
       'type': 'credit',
     },
     {
-      // Debit: verb-first (debited, deducted, spent, paid to, payment of, purchase of)
+      // Debit: card usage (e.g. using your ... Card ... for Rs. 500)
       'pattern': RegExp(
-        r'(?:debited|deducted|spent|paid\s+to|payment\s+of|purchase\s+of|(?:you\s+)?paid(?![\s]+you)).{0,25}?(?:(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹))',
+        r'(?:using\s+your|use\s+of|card).{0,60}?for\s+(?:(?:Rs\.?|INR|₹)\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹))',
+        caseSensitive: false,
+      ),
+      'type': 'debit',
+    },
+    {
+      // Debit: ACH / NACH / Mandate debit
+      'pattern': RegExp(
+        r'(?:ach|nach|mandate|ecs)\s+debit\s+of\s+(?:(?:Rs\.?|INR|₹)\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹))',
         caseSensitive: false,
       ),
       'type': 'debit',
@@ -77,7 +85,39 @@ class SmsParser {
     {
       // Debit: amount-first
       'pattern': RegExp(
-        r'(?:(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹)).{0,50}?(?:debited|deducted|spent|paid)',
+        r'(?:(?:Rs\.?|INR|₹)\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹)).{0,50}?(?:debited|deducted|spent|paid|withdrawn)',
+        caseSensitive: false,
+      ),
+      'type': 'debit',
+    },
+    {
+      // Debit: verb-first (debited, deducted, spent, paid to, payment of, purchase of)
+      'pattern': RegExp(
+        r'(?:debited|deducted|spent|paid\s+to|payment\s+of|purchase\s+of|(?:you\s+)?paid(?![\s]+you)).{0,35}?(?:(?:Rs\.?|INR|₹)\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹))',
+        caseSensitive: false,
+      ),
+      'type': 'debit',
+    },
+    {
+      // Debit: sent
+      'pattern': RegExp(
+        r'sent\s+(?:(?:Rs\.?|INR|₹)\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹))\s+(?:to|from)',
+        caseSensitive: false,
+      ),
+      'type': 'debit',
+    },
+    {
+      // Debit: withdrawn verb-first
+      'pattern': RegExp(
+        r'(?:withdrawn|withdrawal\s+of|cash\s+w/d\s+of)\s+(?:(?:Rs\.?|INR|₹)\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹))',
+        caseSensitive: false,
+      ),
+      'type': 'debit',
+    },
+    {
+      // Debit: transferred to
+      'pattern': RegExp(
+        r'(?:transferred|trf\s+to)\s+(?:(?:Rs\.?|INR|₹)\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s*(?:INR|Rs\.?|₹))\s+to',
         caseSensitive: false,
       ),
       'type': 'debit',
@@ -94,18 +134,33 @@ class SmsParser {
     caseSensitive: false,
   );
 
+  static final RegExp _cardAtMerchantPattern = RegExp(
+    r'at\s+([A-Za-z0-9\s&\-\.]+?)\s+on\s+\d',
+    caseSensitive: false,
+  );
+
+  static final RegExp _upiTowardsPattern = RegExp(
+    r'towards\s+UPI\/[0-9]+\/([A-Za-z0-9\s&\-\.]+?)\/',
+    caseSensitive: false,
+  );
+
+  static final RegExp _achForPattern = RegExp(
+    r'ach\s+debit\s+of\s+.*?for\s+([A-Za-z0-9\s&\-\.]+?)\s+processed',
+    caseSensitive: false,
+  );
+
   static final RegExp _upiPattern = RegExp(
     r'UPI[\s:]+([a-zA-Z0-9@\.\-_]+)',
     caseSensitive: false,
   );
 
   static final RegExp _accountNoPattern = RegExp(
-    r'(?:a/c|acct|account|card)(?:\s*no\.?|\s*number)?[\s:-]*(?:ending\s+with\s+|ending\s+in\s+)?([xX*0-9]+)',
+    r'(?:a/c|acct|account|card)(?:\s*no\.?|\s*number)?[\s:-]*(?:ending\s+with\s+|ending\s+in\s+|ending\s+)?([xX*0-9]+)',
     caseSensitive: false,
   );
 
   static final RegExp _refNoPattern = RegExp(
-    r'(?:upi\s*ref(?:\s*no)?|ref(?:\s*no)?|reference(?:\s*no)?|utr(?:\s*no)?|txn\s*id|rrn)[\s:-]*([a-zA-Z0-9_-]{6,})',
+    r'(?:upi\s*(?:ref(?:\s*no)?|\/)|ref(?:\s*no)?|reference(?:\s*no)?|utr(?:\s*no)?|txn\s*(?:id|#)?|rrn)[\s:-]*([a-zA-Z0-9_-]{6,})',
     caseSensitive: false,
   );
 
@@ -135,6 +190,8 @@ class SmsParser {
     'ZOMATO': 'Zomato',
     'BLINKIT': 'Blinkit',
     'ZEPTO': 'Zepto',
+    'BIGBASKET': 'BigBasket',
+    'GROFERS': 'Blinkit',
     'FLIPKART': 'Flipkart',
     'IRCTC': 'IRCTC',
     'JIO': 'Reliance Jio',
@@ -149,6 +206,20 @@ class SmsParser {
     'BHARATPE': 'BharatPe',
     'GOOGLEPAY': 'Google Pay',
     'GPAY': 'Google Pay',
+    'OLA': 'Ola Cabs',
+    'UBER': 'Uber',
+    'RAPIDO': 'Rapido',
+    'MAKEMYTRIP': 'MakeMyTrip',
+    'MMT': 'MakeMyTrip',
+    'CLEARTRIP': 'Cleartrip',
+    'BOOKMYSHOW': 'BookMyShow',
+    'NETFLIX': 'Netflix',
+    'HOTSTAR': 'Disney+ Hotstar',
+    'SPOTIFY': 'Spotify',
+    'APOLLO': 'Apollo Pharmacy',
+    'PHARMEASY': 'PharmEasy',
+    '1MG': 'Tata 1mg',
+    'RELIANCE RETAIL': 'Reliance Retail',
   };
 
   /// High precision parse of an SMS body into structured transaction
@@ -360,38 +431,54 @@ class SmsParser {
       merchant = paidYouMatch.group(1)!.trim();
       merchantSource = 'paid_you';
     } else {
-      // Priority B: UPI handle
-      final upiMatch = _upiPattern.firstMatch(smsBody);
-      if (upiMatch != null) {
-        final upiVal = upiMatch.group(1)!;
-        if (!upiVal.toLowerCase().startsWith('ref')) {
-          merchant = upiVal.contains('@') ? upiVal.split('@').first : upiVal;
-          merchantSource = 'upi';
+      // Priority B: Card / ACH / UPI towards merchant patterns
+      final cardMatch = _cardAtMerchantPattern.firstMatch(smsBody);
+      final towardsMatch = _upiTowardsPattern.firstMatch(smsBody);
+      final achMatch = _achForPattern.firstMatch(smsBody);
+
+      if (cardMatch != null && cardMatch.group(1)?.trim().isNotEmpty == true) {
+        merchant = cardMatch.group(1)!.trim();
+        merchantSource = 'pattern';
+      } else if (towardsMatch != null && towardsMatch.group(1)?.trim().isNotEmpty == true) {
+        merchant = towardsMatch.group(1)!.trim();
+        merchantSource = 'pattern';
+      } else if (achMatch != null && achMatch.group(1)?.trim().isNotEmpty == true) {
+        merchant = achMatch.group(1)!.trim();
+        merchantSource = 'pattern';
+      } else {
+        // Priority C: UPI handle
+        final upiMatch = _upiPattern.firstMatch(smsBody);
+        if (upiMatch != null) {
+          final upiVal = upiMatch.group(1)!;
+          if (!upiVal.toLowerCase().startsWith('ref')) {
+            merchant = upiVal.contains('@') ? upiVal.split('@').first : upiVal;
+            merchantSource = 'upi';
+          }
         }
-      }
 
-      // Priority C: Standard merchant pattern
-      if (merchant == 'Unknown') {
-        final secondaryMatch = _merchantPatternSecondary.firstMatch(smsBody);
-        final primaryMatch = _merchantPattern.firstMatch(smsBody);
+        // Priority D: Standard merchant pattern
+        if (merchant == 'Unknown') {
+          final secondaryMatch = _merchantPatternSecondary.firstMatch(smsBody);
+          final primaryMatch = _merchantPattern.firstMatch(smsBody);
 
-        if (secondaryMatch != null &&
-            secondaryMatch.group(1)?.trim().isNotEmpty == true) {
-          merchant = secondaryMatch.group(1)!.trim();
-          merchantSource = 'pattern';
-        } else if (primaryMatch != null &&
-            primaryMatch.group(1)?.trim().isNotEmpty == true) {
-          final cand = primaryMatch.group(1)!.trim();
-          final lowerCand = cand.toLowerCase();
-          if (!lowerCand.startsWith('rs') &&
-              !lowerCand.startsWith('inr') &&
-              !lowerCand.startsWith('₹') &&
-              !RegExp(r'^\d').hasMatch(lowerCand) &&
-              !lowerCand.contains('account') &&
-              !lowerCand.contains('a/c') &&
-              !lowerCand.contains('your')) {
-            merchant = cand;
+          if (secondaryMatch != null &&
+              secondaryMatch.group(1)?.trim().isNotEmpty == true) {
+            merchant = secondaryMatch.group(1)!.trim();
             merchantSource = 'pattern';
+          } else if (primaryMatch != null &&
+              primaryMatch.group(1)?.trim().isNotEmpty == true) {
+            final cand = primaryMatch.group(1)!.trim();
+            final lowerCand = cand.toLowerCase();
+            if (!lowerCand.startsWith('rs') &&
+                !lowerCand.startsWith('inr') &&
+                !lowerCand.startsWith('₹') &&
+                !RegExp(r'^\d').hasMatch(lowerCand) &&
+                !lowerCand.contains('account') &&
+                !lowerCand.contains('a/c') &&
+                !lowerCand.contains('your')) {
+              merchant = cand;
+              merchantSource = 'pattern';
+            }
           }
         }
       }

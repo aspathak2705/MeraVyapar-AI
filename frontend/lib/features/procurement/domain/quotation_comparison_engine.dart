@@ -1,5 +1,7 @@
 import '../domain/procurement_models.dart';
 import 'procurement_learning_engine.dart';
+import 'mandi_reference_service.dart';
+import 'product_matching_engine.dart';
 
 class QuotationComparisonItem {
   final SupplierQuotationModel quotation;
@@ -11,6 +13,8 @@ class QuotationComparisonItem {
   final double utilityScore;
   final List<String> advantages;
   final List<String> warnings;
+  final MandiPriceComparison? mandiComparison;
+  final ProductMatchResult? productMatch;
 
   const QuotationComparisonItem({
     required this.quotation,
@@ -22,6 +26,8 @@ class QuotationComparisonItem {
     this.utilityScore = 0.0,
     required this.advantages,
     required this.warnings,
+    this.mandiComparison,
+    this.productMatch,
   });
 }
 
@@ -34,6 +40,7 @@ class QuotationComparisonResult {
   final bool hasIncompatibleUnits;
   final bool hasConflictingSpecs;
   final ProcurementLearningPreferenceModel? appliedPreferences;
+  final MandiPriceComparison? primaryMandiReference;
 
   const QuotationComparisonResult({
     required this.items,
@@ -44,6 +51,7 @@ class QuotationComparisonResult {
     this.hasIncompatibleUnits = false,
     this.hasConflictingSpecs = false,
     this.appliedPreferences,
+    this.primaryMandiReference,
   });
 }
 
@@ -101,6 +109,7 @@ class QuotationComparisonEngine {
   /// Compare 2 or more quotations for the same purchase request.
   static QuotationComparisonResult compare(
     List<SupplierQuotationModel> quotes, {
+    String? productName,
     String? requiredUnit,
     String? requiredSpecification,
     Map<String, SupplierMemoryModel>? supplierMemories,
@@ -145,6 +154,26 @@ class QuotationComparisonEngine {
       if (q.validUntil == null || q.validUntil!.isEmpty) warnings.add('Validity period unstated');
       if (q.specification == null || q.specification!.isEmpty) warnings.add('Specification details unverified');
 
+      MandiPriceComparison? mandiComp;
+      ProductMatchResult? prodMatch;
+      if (productName != null) {
+        final unitPrice = q.quantity > 0 ? (q.totalLandedCostInr / q.quantity) : q.totalLandedCostInr;
+        prodMatch = ProductMatchingEngine.matchProducts(
+          productA: productName,
+          productB: q.specification ?? productName,
+          unitA: requiredUnit,
+          unitB: q.unit,
+        );
+        mandiComp = MandiReferenceService.comparePrice(
+          productName: productName,
+          quotationPrice: unitPrice,
+          quotationUnit: q.unit,
+        );
+        if (mandiComp != null) {
+          advantages.add('Mandi Benchmark: ${mandiComp.explanation}');
+        }
+      }
+
       final isIncomplete = warnings.isNotEmpty;
 
       return QuotationComparisonResult(
@@ -158,6 +187,8 @@ class QuotationComparisonEngine {
             isIncomplete: isIncomplete,
             advantages: advantages,
             warnings: warnings,
+            mandiComparison: mandiComp,
+            productMatch: prodMatch,
           ),
         ],
         recommendedQuotationId: q.id,
@@ -166,6 +197,7 @@ class QuotationComparisonEngine {
         fastestDeliveryQuotationId: q.id,
         hasIncompatibleUnits: false,
         hasConflictingSpecs: false,
+        primaryMandiReference: mandiComp,
       );
     }
 
@@ -245,6 +277,36 @@ class QuotationComparisonEngine {
         warnings.add('Specification differs: quoted "${q.specification}" vs required "$requiredSpecification"');
       }
 
+      // Mandi and Product Matching Intelligence
+      MandiPriceComparison? mandiComp;
+      ProductMatchResult? prodMatch;
+      if (productName != null) {
+        final unitPrice = q.quantity > 0 ? (q.totalLandedCostInr / q.quantity) : q.totalLandedCostInr;
+        prodMatch = ProductMatchingEngine.matchProducts(
+          productA: productName,
+          productB: q.specification ?? productName,
+          unitA: requiredUnit,
+          unitB: q.unit,
+        );
+        if (prodMatch.tier == ProductMatchTier.variant) {
+          warnings.add('Product Variant Alert: ${prodMatch.explanation}');
+        } else if (prodMatch.tier == ProductMatchTier.none) {
+          warnings.add('Product Mismatch: Quoted item may differ from requested "$productName"');
+        }
+
+        mandiComp = MandiReferenceService.comparePrice(
+          productName: productName,
+          quotationPrice: unitPrice,
+          quotationUnit: q.unit,
+        );
+        if (mandiComp != null) {
+          advantages.add('Mandi Benchmark: ${mandiComp.explanation}');
+          if (mandiComp.evaluation == 'SIGNIFICANTLY_ABOVE_MARKET') {
+            warnings.add('Market Rate Alert: Exceeds Mandi ceiling by +${mandiComp.percentageDifference}%');
+          }
+        }
+      }
+
       final isIncomplete = q.freightMinorUnits == 0 ||
           (q.validUntil == null || q.validUntil!.isEmpty) ||
           (q.specification == null || q.specification!.isEmpty) ||
@@ -273,6 +335,8 @@ class QuotationComparisonEngine {
           utilityScore: utility,
           advantages: advantages,
           warnings: warnings,
+          mandiComparison: mandiComp,
+          productMatch: prodMatch,
         ),
       );
     }
@@ -320,6 +384,14 @@ class QuotationComparisonEngine {
       }
     }
 
+    MandiPriceComparison? primaryMandi;
+    for (final item in comparedItems) {
+      if (item.mandiComparison != null) {
+        primaryMandi = item.mandiComparison;
+        break;
+      }
+    }
+
     return QuotationComparisonResult(
       items: comparedItems,
       recommendedQuotationId: recommended.quotation.id,
@@ -329,6 +401,7 @@ class QuotationComparisonEngine {
       hasIncompatibleUnits: unitMismatchExists,
       hasConflictingSpecs: specConflictExists,
       appliedPreferences: learningPreferences,
+      primaryMandiReference: primaryMandi,
     );
   }
 }

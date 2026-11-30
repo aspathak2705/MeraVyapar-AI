@@ -1,6 +1,3 @@
-import 'package:uuid/uuid.dart';
-import 'market_event_model.dart';
-
 class ShortlistedSupplierModel {
   final String id;
   final String merchantId;
@@ -35,38 +32,6 @@ class ShortlistedSupplierModel {
     this.notes,
     required this.createdAt,
   });
-
-  factory ShortlistedSupplierModel.fromMarketEvent(
-    String merchantId,
-    MarketEventModel event, {
-    String? notes,
-  }) {
-    String? hoursStr;
-    final rawHours = event.operatingHours;
-    if (rawHours is Map) {
-      hoursStr = rawHours.entries.map((e) => '${e.key}: ${e.value}').join(', ');
-    } else if (rawHours != null) {
-      hoursStr = rawHours.toString();
-    }
-
-    return ShortlistedSupplierModel(
-      id: const Uuid().v4(),
-      merchantId: merchantId,
-      businessName: event.title.isNotEmpty ? event.title : 'Discovered Business',
-      businessCategory: event.category ?? event.sector ?? 'Wholesale & Supplier',
-      address: event.location,
-      latitude: event.latitude,
-      longitude: event.longitude,
-      phone: event.phone,
-      website: event.website ?? event.source?.sourceUrl,
-      rating: event.rating,
-      reviewCount: event.reviews,
-      operatingHours: hoursStr,
-      sourceUrl: event.source?.sourceUrl,
-      notes: notes,
-      createdAt: DateTime.now().toUtc(),
-    );
-  }
 
   Map<String, dynamic> toMap() {
     return {

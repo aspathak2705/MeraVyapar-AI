@@ -1,5 +1,67 @@
 import '../../../core/database/local_database_service.dart';
 import '../../../core/database/local_database_schema.dart';
+import '../../transactions/domain/category_engine.dart';
+
+class DailyExpensePoint {
+  final String date; // YYYY-MM-DD
+  final String dayName; // Mon, Tue, etc.
+  final int totalExpensePaise;
+  final int transactionCount;
+  final String topCategory;
+
+  const DailyExpensePoint({
+    required this.date,
+    required this.dayName,
+    required this.totalExpensePaise,
+    required this.transactionCount,
+    required this.topCategory,
+  });
+
+  double get totalExpenseInr => totalExpensePaise / 100.0;
+
+  Map<String, dynamic> toJson() => {
+    'date': date,
+    'dayName': dayName,
+    'totalExpensePaise': totalExpensePaise,
+    'totalExpenseInr': totalExpenseInr,
+    'transactionCount': transactionCount,
+    'topCategory': topCategory,
+  };
+}
+
+class WeeklyExpenseBreakdown {
+  final String weekLabel;
+  final String startDate;
+  final String endDate;
+  final int totalExpensePaise;
+  final int averageDailyExpensePaise;
+  final List<DailyExpensePoint> dailyPoints;
+  final Map<String, int> categoryTotalsPaise;
+
+  const WeeklyExpenseBreakdown({
+    required this.weekLabel,
+    required this.startDate,
+    required this.endDate,
+    required this.totalExpensePaise,
+    required this.averageDailyExpensePaise,
+    required this.dailyPoints,
+    required this.categoryTotalsPaise,
+  });
+
+  double get totalExpenseInr => totalExpensePaise / 100.0;
+  double get averageDailyExpenseInr => averageDailyExpensePaise / 100.0;
+
+  Map<String, dynamic> toJson() => {
+    'weekLabel': weekLabel,
+    'startDate': startDate,
+    'endDate': endDate,
+    'totalExpensePaise': totalExpensePaise,
+    'totalExpenseInr': totalExpenseInr,
+    'averageDailyExpenseInr': averageDailyExpenseInr,
+    'dailyPoints': dailyPoints.map((p) => p.toJson()).toList(),
+    'categoryTotalsPaise': categoryTotalsPaise,
+  };
+}
 
 class FinancialPositionMetrics {
   final int totalInflowsPaise;
@@ -278,13 +340,13 @@ class LocalFinancialIntelligenceEngine {
         state = 'OVERDUE';
         if (daysOverdue > 14) {
           priority = 'HIGH';
-          reasonCodes.add('Severely overdue (> 14 days overdue: ${daysOverdue}d)');
+          reasonCodes.add('Severely overdue (> 14 days overdue: $daysOverdue d)');
         } else if (daysOverdue > 3) {
           priority = 'HIGH';
-          reasonCodes.add('Overdue by ${daysOverdue} days');
+          reasonCodes.add('Overdue by $daysOverdue days');
         } else {
           priority = 'MEDIUM';
-          reasonCodes.add('Recently overdue by ${daysOverdue} days');
+          reasonCodes.add('Recently overdue by $daysOverdue days');
         }
       } else {
         final daysUntilDue = dueDate.difference(now).inDays;
@@ -330,5 +392,184 @@ class LocalFinancialIntelligenceEngine {
     });
 
     return results;
+  }
+
+  /// Calculates Daily Expense Points for the last [days] consecutive calendar days (e.g. 4-day view).
+  /// Strictly queries canonical local SQLite debit transactions.
+  Future<List<DailyExpensePoint>> getDailyExpensePoints({
+    required String merchantId,
+    int days = 4,
+    DateTime? referenceDate,
+  }) async {
+    final driver = _dbService.driver;
+    if (driver == null) return [];
+
+    final ref = referenceDate ?? DateTime.now();
+    final dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+    // Generate list of date strings (YYYY-MM-DD) for the requested window
+    final dateList = <DateTime>[];
+    for (int i = days - 1; i >= 0; i--) {
+      final d = DateTime(ref.year, ref.month, ref.day).subtract(Duration(days: i));
+      dateList.add(d);
+    }
+
+    final startIso = '${dateList.first.toIso8601String().substring(0, 10)}T00:00:00';
+    final endIso = '${dateList.last.toIso8601String().substring(0, 10)}T23:59:59';
+
+    final rows = await driver.query(
+      '''
+      SELECT amount_minor_units, occurred_at, counterparty_name, description
+      FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
+      WHERE merchant_id = ?
+        AND transaction_type IN ('DEBIT', 'MONEY_OUT')
+        AND occurred_at >= ? AND occurred_at <= ?
+      ORDER BY occurred_at ASC
+      ''',
+      [merchantId, startIso, endIso],
+    );
+
+    // Group rows by YYYY-MM-DD
+    final Map<String, List<Map<String, dynamic>>> groupedByDay = {};
+    for (final r in rows) {
+      final occ = (r['occurred_at'] as String? ?? '').trim();
+      if (occ.length >= 10) {
+        final dayKey = occ.substring(0, 10);
+        groupedByDay.putIfAbsent(dayKey, () => []).add(r);
+      }
+    }
+
+    final points = <DailyExpensePoint>[];
+    for (final d in dateList) {
+      final ymd = d.toIso8601String().substring(0, 10);
+      final dayRows = groupedByDay[ymd] ?? [];
+      int dayTotalPaise = 0;
+      final categoryCounts = <String, int>{};
+
+      for (final r in dayRows) {
+        final paise = r['amount_minor_units'] as int? ?? 0;
+        dayTotalPaise += paise;
+
+        final cp = r['counterparty_name'] as String?;
+        final desc = r['description'] as String?;
+        final catResult = CategoryEngine.categorize(merchant: cp, description: desc);
+        categoryCounts[catResult.category] = (categoryCounts[catResult.category] ?? 0) + paise;
+      }
+
+      String topCat = 'OTHER_EXPENSE';
+      int maxCatPaise = -1;
+      for (final entry in categoryCounts.entries) {
+        if (entry.value > maxCatPaise) {
+          maxCatPaise = entry.value;
+          topCat = entry.key;
+        }
+      }
+
+      final isToday = d.year == ref.year && d.month == ref.month && d.day == ref.day;
+      final dayLabel = isToday ? 'Today' : dayNames[d.weekday - 1];
+
+      points.add(DailyExpensePoint(
+        date: ymd,
+        dayName: dayLabel,
+        totalExpensePaise: dayTotalPaise,
+        transactionCount: dayRows.length,
+        topCategory: dayRows.isEmpty ? 'NONE' : topCat,
+      ));
+    }
+
+    return points;
+  }
+
+  /// Calculates Weekly Expense Breakdown (7-day Monday through Sunday) for the merchant.
+  Future<WeeklyExpenseBreakdown> getWeeklyExpenseBreakdown({
+    required String merchantId,
+    DateTime? referenceDate,
+  }) async {
+    final ref = referenceDate ?? DateTime.now();
+    // Find Monday of the current week
+    final monday = DateTime(ref.year, ref.month, ref.day).subtract(Duration(days: ref.weekday - 1));
+    final sunday = monday.add(const Duration(days: 6));
+
+    final dayPoints = await getDailyExpensePoints(
+      merchantId: merchantId,
+      days: 7,
+      referenceDate: sunday,
+    );
+
+    int totalPaise = 0;
+    final categoryTotals = <String, int>{};
+
+    final startIso = '${monday.toIso8601String().substring(0, 10)}T00:00:00';
+    final endIso = '${sunday.toIso8601String().substring(0, 10)}T23:59:59';
+
+    final driver = _dbService.driver;
+    if (driver != null) {
+      final rows = await driver.query(
+        '''
+        SELECT amount_minor_units, counterparty_name, description
+        FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
+        WHERE merchant_id = ?
+          AND transaction_type IN ('DEBIT', 'MONEY_OUT')
+          AND occurred_at >= ? AND occurred_at <= ?
+        ''',
+        [merchantId, startIso, endIso],
+      );
+
+      for (final r in rows) {
+        final paise = r['amount_minor_units'] as int? ?? 0;
+        totalPaise += paise;
+
+        final cp = r['counterparty_name'] as String?;
+        final desc = r['description'] as String?;
+        final catResult = CategoryEngine.categorize(merchant: cp, description: desc);
+        categoryTotals[catResult.category] = (categoryTotals[catResult.category] ?? 0) + paise;
+      }
+    }
+
+    final avgDaily = dayPoints.isNotEmpty ? (totalPaise ~/ dayPoints.length) : 0;
+    final startStr = monday.toIso8601String().substring(0, 10);
+    final endStr = sunday.toIso8601String().substring(0, 10);
+
+    return WeeklyExpenseBreakdown(
+      weekLabel: 'Week of $startStr to $endStr',
+      startDate: startStr,
+      endDate: endStr,
+      totalExpensePaise: totalPaise,
+      averageDailyExpensePaise: avgDaily,
+      dailyPoints: dayPoints,
+      categoryTotalsPaise: categoryTotals,
+    );
+  }
+
+  /// Calculates Expense Category Distribution over [days] days.
+  Future<Map<String, int>> getExpenseCategoryDistribution({
+    required String merchantId,
+    int days = 30,
+  }) async {
+    final driver = _dbService.driver;
+    if (driver == null) return {};
+
+    final cutoff = DateTime.now().subtract(Duration(days: days)).toIso8601String();
+    final rows = await driver.query(
+      '''
+      SELECT amount_minor_units, counterparty_name, description
+      FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
+      WHERE merchant_id = ?
+        AND transaction_type IN ('DEBIT', 'MONEY_OUT')
+        AND occurred_at >= ?
+      ''',
+      [merchantId, cutoff],
+    );
+
+    final distribution = <String, int>{};
+    for (final r in rows) {
+      final paise = r['amount_minor_units'] as int? ?? 0;
+      final cp = r['counterparty_name'] as String?;
+      final desc = r['description'] as String?;
+      final cat = CategoryEngine.categorize(merchant: cp, description: desc).category;
+      distribution[cat] = (distribution[cat] ?? 0) + paise;
+    }
+
+    return distribution;
   }
 }

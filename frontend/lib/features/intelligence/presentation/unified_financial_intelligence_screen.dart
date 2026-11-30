@@ -30,6 +30,24 @@ final topCounterpartiesProvider = FutureProvider.autoDispose<List<CounterpartyCo
   return await engine.getTopCounterparties(merchantId: merchantId);
 });
 
+final dailyExpensePointsProvider = FutureProvider.autoDispose<List<DailyExpensePoint>>((ref) async {
+  final authRepo = ref.watch(localAuthRepositoryProvider);
+  final merchantId = authRepo.activeMerchantId;
+  if (merchantId == null) return [];
+  final engine = ref.watch(localFinancialIntelligenceEngineProvider);
+  return await engine.getDailyExpensePoints(merchantId: merchantId, days: 4);
+});
+
+final weeklyExpenseBreakdownProvider = FutureProvider.autoDispose<WeeklyExpenseBreakdown>((ref) async {
+  final authRepo = ref.watch(localAuthRepositoryProvider);
+  final merchantId = authRepo.activeMerchantId;
+  if (merchantId == null) {
+    throw StateError('Merchant session is locked or uninitialized');
+  }
+  final engine = ref.watch(localFinancialIntelligenceEngineProvider);
+  return await engine.getWeeklyExpenseBreakdown(merchantId: merchantId);
+});
+
 final cashFlowForecastProvider = FutureProvider.autoDispose<CashFlowForecastResult>((ref) async {
   final authRepo = ref.watch(localAuthRepositoryProvider);
   final merchantId = authRepo.activeMerchantId;
@@ -52,6 +70,8 @@ class UnifiedFinancialIntelligenceScreen extends ConsumerWidget {
     final positionAsync = ref.watch(financialPositionMetricsProvider);
     final forecastAsync = ref.watch(cashFlowForecastProvider);
     final counterpartiesAsync = ref.watch(topCounterpartiesProvider);
+    final dailyExpensesAsync = ref.watch(dailyExpensePointsProvider);
+    final weeklyExpenseAsync = ref.watch(weeklyExpenseBreakdownProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -71,6 +91,8 @@ class UnifiedFinancialIntelligenceScreen extends ConsumerWidget {
               ref.invalidate(financialPositionMetricsProvider);
               ref.invalidate(cashFlowForecastProvider);
               ref.invalidate(topCounterpartiesProvider);
+              ref.invalidate(dailyExpensePointsProvider);
+              ref.invalidate(weeklyExpenseBreakdownProvider);
             },
           ),
         ],
@@ -81,6 +103,8 @@ class UnifiedFinancialIntelligenceScreen extends ConsumerWidget {
             ref.invalidate(financialPositionMetricsProvider);
             ref.invalidate(cashFlowForecastProvider);
             ref.invalidate(topCounterpartiesProvider);
+            ref.invalidate(dailyExpensePointsProvider);
+            ref.invalidate(weeklyExpenseBreakdownProvider);
           },
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -102,7 +126,21 @@ class UnifiedFinancialIntelligenceScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 20),
 
-                // 2. Cash Flow Forecast Outlook
+                // 2. Daily & Weekly Expense Intelligence (CategoryLite)
+                const Text('Expense Intelligence (Daily & Weekly)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                dailyExpensesAsync.when(
+                  loading: () => const Center(child: Padding(padding: EdgeInsets.all(16.0), child: CircularProgressIndicator())),
+                  error: (err, _) => const SizedBox.shrink(),
+                  data: (dailyPoints) => weeklyExpenseAsync.when(
+                    loading: () => const SizedBox.shrink(),
+                    error: (_, __) => const SizedBox.shrink(),
+                    data: (weekly) => _buildExpenseIntelligenceCard(context, dailyPoints, weekly),
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                // 3. Cash Flow Forecast Outlook
                 const Text('Cash Flow Outlook (14-Day Estimate)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 forecastAsync.when(
@@ -118,7 +156,7 @@ class UnifiedFinancialIntelligenceScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 20),
 
-                // 3. Counterparty Concentration
+                // 4. Counterparty Concentration
                 const Text('Top Counterparty Concentration', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 counterpartiesAsync.when(
@@ -220,6 +258,119 @@ class UnifiedFinancialIntelligenceScreen extends ConsumerWidget {
                   minimumSize: const Size.fromHeight(40),
                 ),
                 onPressed: () => onNavigate?.call('/receivables'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExpenseIntelligenceCard(
+    BuildContext context,
+    List<DailyExpensePoint> dailyPoints,
+    WeeklyExpenseBreakdown weekly,
+  ) {
+    final maxPaise = dailyPoints.fold<int>(1, (max, p) => p.totalExpensePaise > max ? p.totalExpensePaise : max);
+
+    return Card(
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Weekly Total', style: TextStyle(color: Colors.grey, fontSize: 12)),
+                    Text(
+                      '₹${weekly.totalExpenseInr.toStringAsFixed(2)}',
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const Text('Daily Average', style: TextStyle(color: Colors.grey, fontSize: 12)),
+                    Text(
+                      '₹${weekly.averageDailyExpenseInr.toStringAsFixed(2)}',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const Divider(height: 24),
+            const Text('Recent 4-Day Daily Outflows', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.blueGrey)),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: dailyPoints.map((point) {
+                final ratio = maxPaise > 0 ? (point.totalExpensePaise / maxPaise).clamp(0.08, 1.0) : 0.08;
+                return Column(
+                  children: [
+                    Text(
+                      point.totalExpensePaise > 0 ? '₹${(point.totalExpenseInr).toInt()}' : '₹0',
+                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B)),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      width: 28,
+                      height: 64 * ratio,
+                      decoration: BoxDecoration(
+                        color: point.totalExpensePaise > 0 ? const Color(0xFFE11D48) : Colors.grey.shade300,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      point.dayName,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                    ),
+                    if (point.topCategory != 'NONE')
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2.0),
+                        child: Text(
+                          point.topCategory.replaceAll('_', ' '),
+                          style: const TextStyle(fontSize: 8, color: Colors.grey),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                );
+              }).toList(),
+            ),
+            if (weekly.categoryTotalsPaise.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              const Divider(height: 16),
+              const Text('Weekly Spending by Category', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: weekly.categoryTotalsPaise.entries.map((e) {
+                  final catName = e.key.replaceAll('_', ' ');
+                  final inr = (e.value / 100.0).toStringAsFixed(0);
+                  return Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Text(
+                      '$catName: ₹$inr',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: Color(0xFF334155)),
+                    ),
+                  );
+                }).toList(),
               ),
             ],
           ],
