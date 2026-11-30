@@ -16,6 +16,12 @@ subprojects {
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
 subprojects {
+    if (project.name == "telephony") {
+        project.afterEvaluate {
+            val androidExt = project.extensions.findByName("android") as? com.android.build.gradle.LibraryExtension
+            androidExt?.compileSdk = 36
+        }
+    }
     project.evaluationDependsOn(":app")
 }
 
@@ -31,6 +37,11 @@ subprojects {
                 if (match != null) {
                     androidExt.namespace = match.groupValues[1]
                 }
+            }
+        }
+        if (project.name == "telephony") {
+            project.tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile::class.java).configureEach {
+                compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
             }
         }
     }

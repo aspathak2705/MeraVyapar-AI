@@ -1,3 +1,4 @@
+import 'package:sqflite/sqflite.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -270,6 +271,10 @@ class EncryptedLocalBackupService {
 
       final salt = content['salt'] as String;
       final iterations = content['iterations'] as int;
+      // The file is untrusted: bound the work factor so a crafted value cannot hang the device.
+      if (iterations < 1 || iterations > 2000000) {
+        return const BackupPackageResult(success: false, errorMessage: 'Invalid backup key-derivation parameters');
+      }
       final ciphertext = base64Decode(content['payload_b64'] as String);
       final authTag = content['auth_tag'] as String;
       final nonceHex = content['nonce'] as String;
@@ -305,6 +310,14 @@ class EncryptedLocalBackupService {
         );
       }
 
+      // Refuse backups written by a newer app version than this one understands.
+      if (manifest.schemaVersion > LocalDatabaseSchema.version) {
+        return const BackupPackageResult(
+          success: false,
+          errorMessage: 'This backup was created by a newer version of the app. Please update the app first.',
+        );
+      }
+
       // 2. Write Restore Journal (START)
       await journalFile.writeAsString(jsonEncode({
         'stage': 'STAGING',
@@ -319,11 +332,23 @@ class EncryptedLocalBackupService {
       final stagingDbFile = File(p.join(stagingDir.path, LocalDatabaseSchema.databaseFileName));
       await stagingDbFile.writeAsBytes(dbBytes, flush: true);
 
+      // Verify the staged database is a healthy SQLite file before touching live data.
+      final stagedDb = await openDatabase(stagingDbFile.path, readOnly: true, singleInstance: false);
+      try {
+        final check = await stagedDb.rawQuery('PRAGMA integrity_check;');
+        if (check.isEmpty || check.first.values.first != 'ok') {
+          throw StateError('Restored database failed its integrity check');
+        }
+      } finally {
+        await stagedDb.close();
+      }
+
       final evidenceMap = packageMap['evidence_files_b64'] as Map<String, dynamic>? ?? {};
       final stagingEvidenceDir = Directory(p.join(stagingDir.path, 'evidence'));
       await stagingEvidenceDir.create(recursive: true);
 
       final evidenceRootPath = p.canonicalize(p.join(docsDir.path, 'evidence'));
+      final pendingEvidence = <MapEntry<File, List<int>>>[];
       for (final entry in evidenceMap.entries) {
         final relPath = p.normalize(entry.key).replaceAll('\\', '/');
         // Canonical Path Traversal Protection
@@ -346,8 +371,12 @@ class EncryptedLocalBackupService {
           throw StateError('Evidence binary checksum validation failed for $relPath');
         }
 
-        await targetFile.parent.create(recursive: true);
-        await targetFile.writeAsBytes(bytes, flush: true);
+        pendingEvidence.add(MapEntry(targetFile, bytes));
+      }
+      // All evidence validated; only now write files (no partial state on a bad archive).
+      for (final item in pendingEvidence) {
+        await item.key.parent.create(recursive: true);
+        await item.key.writeAsBytes(item.value, flush: true);
       }
 
       // 4. Coordinated Atomic Swap of DB and Evidence Directory
@@ -365,6 +394,11 @@ class EncryptedLocalBackupService {
       if (await liveDb.exists()) {
         if (await backupOld.exists()) await backupOld.delete();
         await liveDb.rename(backupOld.path);
+      }
+      // A stale WAL/SHM from the old database must never be applied to the restored one.
+      for (final suffix in const ['-wal', '-shm', '-journal']) {
+        final stale = File('$liveDbPath$suffix');
+        if (await stale.exists()) await stale.delete();
       }
 
       await stagingDbFile.copy(liveDbPath);

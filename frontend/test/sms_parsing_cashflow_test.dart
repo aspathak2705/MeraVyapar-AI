@@ -54,7 +54,6 @@ class TestSmsDatabaseDriver implements LocalDatabaseDriver {
             'is_simulated': arguments[14],
             'idempotency_key': arguments[15],
             'created_at': arguments[16],
-            'updated_at': arguments[17],
           });
         } else if (tableName == LocalDatabaseSchema.tableEvidenceMetadata) {
           tables[tableName]!.add({

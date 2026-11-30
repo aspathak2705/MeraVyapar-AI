@@ -321,8 +321,10 @@ class CategoryEngine {
         }
       }
 
-      if (bestScore >= 1.2 && bestCat != 'OTHER_EXPENSE') {
-        final confidence = (0.65 + (bestScore * 0.05)).clamp(0.70, 0.92);
+      // A single weak token (e.g. a person/place name) is not enough evidence:
+      // require at least two distinct matched tokens, and cap confidence.
+      if (bestScore >= 1.2 && bestCat != 'OTHER_EXPENSE' && bestKeywords.toSet().length >= 2) {
+        final confidence = (0.65 + (bestScore * 0.05)).clamp(0.70, 0.80);
         return CategorizedResult(
           category: bestCat,
           confidence: double.parse(confidence.toStringAsFixed(2)),
@@ -348,6 +350,7 @@ class CategoryEngine {
   static final Set<String> _genericStopwords = {
     'ref', 'txn', 'id', 'no', 'ltd', 'corp', 'pvt', 'bank', 'account',
     'dr', 'cr', 'via', 'for', 'the', 'and', 'with', 'from', 'misc', 'random',
+    'sale', 'sales', 'cash', 'credit', 'received', 'upi',
   };
 
   static List<String> _tokenize(String text) {

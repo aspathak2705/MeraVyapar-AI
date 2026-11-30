@@ -207,7 +207,8 @@ class SupplierQuotationModel {
     // 1. Scaled integer multiplication for quantity to eliminate floating point truncation.
     // Scale factor: 1,000,000 (micros)
     final qtyMicros = (quantity * 1000000.0).round();
-    final grossBasePaise = ((qtyMicros * unitPricePaise) / 1000000.0).round();
+    // Pure integer half-up rounding (no floating-point division on money).
+    final grossBasePaise = (qtyMicros * unitPricePaise + 500000) ~/ 1000000;
 
     // 2. Apply discount
     final discountedBasePaise = (grossBasePaise - discountPaise).clamp(0, grossBasePaise);
@@ -216,15 +217,17 @@ class SupplierQuotationModel {
     int baseExcludingTax;
     int taxAmount;
 
+    // GST rate in integer basis points (18% -> 1800) so tax is exact integer math.
+    final gstBps = (gstPercent * 100.0).round();
     if (isGstInclusive) {
-      // Inclusive formula: Base = Total / (1 + rate/100), Tax = Total - Base
-      final divisor = 1.0 + (gstPercent / 100.0);
-      baseExcludingTax = (discountedBasePaise / divisor).round();
+      // Inclusive: Base = Total / (1 + rate), Tax = Total - Base (half-up)
+      final divisorBps = 10000 + gstBps;
+      baseExcludingTax = (discountedBasePaise * 10000 + divisorBps ~/ 2) ~/ divisorBps;
       taxAmount = discountedBasePaise - baseExcludingTax;
     } else {
-      // Exclusive formula: Base = discountedBasePaise, Tax = Base * (rate/100)
+      // Exclusive: Base = discounted base, Tax = Base * rate (half-up)
       baseExcludingTax = discountedBasePaise;
-      taxAmount = (discountedBasePaise * (gstPercent / 100.0)).round();
+      taxAmount = (discountedBasePaise * gstBps + 5000) ~/ 10000;
     }
 
     final totalLanded = baseExcludingTax + taxAmount + freightPaise + otherChargesPaise;

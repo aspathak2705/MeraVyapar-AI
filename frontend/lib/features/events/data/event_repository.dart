@@ -46,12 +46,8 @@ class EventRepository {
       return localMaps.map((m) => ReceivableModel.fromJson(m)).toList();
     }
 
-    try {
-      final res = await _apiClient.get('/receivables/prioritized');
-      final List list = res['data'] ?? [];
-      return list.map((item) => ReceivableModel.fromJson(item)).toList();
-    } catch (_) {
-      return [];
-    }
+    // Local-first: without an active merchant there is nothing to show.
+    // Never fall back to a remote service for merchant data.
+    return [];
   }
 }

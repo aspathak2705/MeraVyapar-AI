@@ -600,6 +600,7 @@ class _AppRouterState extends ConsumerState<AppRouter>
               normalizedName: normalizedName,
               assignedCategory: assignedCategory,
               applyToHistorical: applyToHistorical,
+              transactionId: tx.id,
             );
             // Update local transaction view without mutating amount, type, or date
             final tagRegex = RegExp(r'\s*\[Category:\s*[A-Z0-9_]+\]');
@@ -691,11 +692,15 @@ class _AppRouterState extends ConsumerState<AppRouter>
                   counterpartyId: pData['counterparty_id'],
                   notes: pData['notes'] ?? pData['description'],
                 );
+                ref.invalidate(financialPositionMetricsProvider);
+                ref.invalidate(cashFlowForecastProvider);
                 setState(() {});
               },
               onFulfillPromise: (promiseId) async {
                 await memRepo.fulfillPromise(
                     merchantId: merchantId, promiseId: promiseId);
+                ref.invalidate(financialPositionMetricsProvider);
+                ref.invalidate(cashFlowForecastProvider);
                 setState(() {});
               },
             );

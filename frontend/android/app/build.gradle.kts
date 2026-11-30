@@ -25,7 +25,7 @@ val prodApplicationId = resolveSigningValue("applicationId", "ANDROID_APPLICATIO
 
 android {
     namespace = "com.example.frontend"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -62,7 +62,7 @@ android {
                 it.contains("release", ignoreCase = true)
             }
             if (isReleaseTask) {
-                if (applicationId == "com.example.frontend") {
+                if (prodApplicationId == "com.example.frontend") {
                     throw GradleException(
                         "Release build blocked: placeholder applicationId 'com.example.frontend' is active. " +
                             "Set ANDROID_APPLICATION_ID or applicationId in android/key.properties."

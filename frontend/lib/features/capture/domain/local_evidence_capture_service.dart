@@ -265,8 +265,8 @@ class LocalEvidenceCaptureService {
             id, merchant_id, amount_minor_units, currency, transaction_type,
             payment_mode, counterparty_name, counterparty_id, transaction_reference,
             description, occurred_at, reconciliation_status, source_type,
-            source_provider, is_simulated, idempotency_key, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            source_provider, is_simulated, idempotency_key, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ''',
           [
             txId,
@@ -285,7 +285,6 @@ class LocalEvidenceCaptureService {
             filename,
             0,
             idempotencyKey,
-            nowIso,
             nowIso,
           ],
         );
@@ -665,6 +664,7 @@ class LocalEvidenceCaptureService {
     required String normalizedName,
     required String assignedCategory,
     bool applyToHistorical = false,
+    String? transactionId,
   }) async {
     final driver = _dbService.driver;
     if (driver == null) return;
@@ -696,6 +696,31 @@ class LocalEvidenceCaptureService {
         nowIso,
       ],
     );
+
+    // The corrected transaction itself is always updated, so the correction
+    // persists even when the merchant does not ask to apply it to history.
+    // Only description/counterparty change: amount, direction and date are untouched.
+    if (transactionId != null) {
+      final rows = await driver.query(
+        'SELECT description FROM ${LocalDatabaseSchema.tableCanonicalTransactions} WHERE id = ? AND merchant_id = ?',
+        [transactionId, merchantId],
+      );
+      if (rows.isNotEmpty) {
+        final tag = RegExp(r'\s*\[Category:\s*[A-Z0-9_]+\]');
+        final base = (rows.first['description'] as String? ?? '').replaceAll(tag, '').trim();
+        final desc = base.isEmpty
+            ? '[Category: ${assignedCategory.trim()}]'
+            : '$base [Category: ${assignedCategory.trim()}]';
+        await driver.execute(
+          '''
+          UPDATE ${LocalDatabaseSchema.tableCanonicalTransactions}
+          SET counterparty_name = ?, description = ?
+          WHERE id = ? AND merchant_id = ?
+          ''',
+          [normalizedName.trim(), desc, transactionId, merchantId],
+        );
+      }
+    }
 
     // If merchant explicitly requested historical propagation, update previous canonical transactions
     // without altering amount_minor_units, transaction_type, or occurred_at.

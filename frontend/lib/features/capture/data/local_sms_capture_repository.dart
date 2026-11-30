@@ -435,8 +435,8 @@ class LocalSmsCaptureRepository implements SmsCaptureRepository {
             id, merchant_id, amount_minor_units, currency, transaction_type,
             payment_mode, counterparty_name, counterparty_id, transaction_reference,
             description, occurred_at, reconciliation_status, source_type,
-            source_provider, is_simulated, idempotency_key, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            source_provider, is_simulated, idempotency_key, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ''',
           [
             txId,
@@ -455,7 +455,6 @@ class LocalSmsCaptureRepository implements SmsCaptureRepository {
             sourceProvider,
             0,
             idempotencyKey,
-            nowIso,
             nowIso,
           ],
         );

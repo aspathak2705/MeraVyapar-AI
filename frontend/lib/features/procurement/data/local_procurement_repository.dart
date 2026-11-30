@@ -186,34 +186,45 @@ class LocalProcurementRepository {
     if (quantity <= 0) throw ArgumentError('Quantity must be greater than zero');
 
     final nowIso = DateTime.now().toUtc().toIso8601String();
-    await driver.execute(
-      '''
-      UPDATE ${LocalDatabaseSchema.tablePurchaseRequests}
-      SET title = ?,
-          item_name = ?,
-          quantity = ?,
-          unit = ?,
-          grade_spec = ?,
-          dimensions = ?,
-          delivery_timeline = ?,
-          notes = ?,
-          updated_at = ?
-      WHERE id = ? AND merchant_id = ?
-      ''',
-      [
-        title.trim(),
-        itemName.trim(),
-        quantity,
-        unit.trim(),
-        gradeSpec?.trim().isEmpty == true ? null : gradeSpec?.trim(),
-        dimensions?.trim().isEmpty == true ? null : dimensions?.trim(),
-        deliveryTimeline?.trim().isEmpty == true ? null : deliveryTimeline?.trim(),
-        notes?.trim().isEmpty == true ? null : notes?.trim(),
-        nowIso,
-        id,
-        merchantId,
-      ],
-    );
+    await driver.transaction((txn) async {
+      // Only an OPEN request may be edited; ordered/closed requests keep their history.
+      final rows = await txn.query(
+        'SELECT status FROM ${LocalDatabaseSchema.tablePurchaseRequests} WHERE id = ? AND merchant_id = ?',
+        [id, merchantId],
+      );
+      if (rows.isEmpty) throw StateError('Purchase request not found: $id');
+      if ((rows.first['status'] as String?) != 'OPEN') {
+        throw StateError('Only an OPEN purchase request can be edited');
+      }
+      await txn.execute(
+        '''
+        UPDATE ${LocalDatabaseSchema.tablePurchaseRequests}
+        SET title = ?,
+            item_name = ?,
+            quantity = ?,
+            unit = ?,
+            grade_spec = ?,
+            dimensions = ?,
+            delivery_timeline = ?,
+            notes = ?,
+            updated_at = ?
+        WHERE id = ? AND merchant_id = ? AND status = 'OPEN'
+        ''',
+        [
+          title.trim(),
+          itemName.trim(),
+          quantity,
+          unit.trim(),
+          gradeSpec?.trim().isEmpty == true ? null : gradeSpec?.trim(),
+          dimensions?.trim().isEmpty == true ? null : dimensions?.trim(),
+          deliveryTimeline?.trim().isEmpty == true ? null : deliveryTimeline?.trim(),
+          notes?.trim().isEmpty == true ? null : notes?.trim(),
+          nowIso,
+          id,
+          merchantId,
+        ],
+      );
+    });
   }
 
   // -------------------------------------------------------------
@@ -349,95 +360,120 @@ class LocalProcurementRepository {
     final driver = _dbService.driver;
     if (driver == null) throw StateError('Local database driver not initialized');
 
-    final qRows = await driver.query(
-      '''
-      SELECT * FROM ${LocalDatabaseSchema.tableSupplierQuotations}
-      WHERE id = ? AND merchant_id = ?
-      ''',
-      [quotationId, merchantId],
-    );
-    if (qRows.isEmpty) throw StateError('Quotation not found: $quotationId');
+    late final SupplierObligationModel obligation;
 
-    final quote = SupplierQuotationModel.fromMap(qRows.first);
-    final now = DateTime.now().toUtc();
+    // Atomic + idempotent: either the PO, obligation and request status all
+    // change together, or nothing changes. A quotation can only be approved once.
+    await driver.transaction((txn) async {
+      final qRows = await txn.query(
+        '''
+        SELECT * FROM ${LocalDatabaseSchema.tableSupplierQuotations}
+        WHERE id = ? AND merchant_id = ?
+        ''',
+        [quotationId, merchantId],
+      );
+      if (qRows.isEmpty) throw StateError('Quotation not found: $quotationId');
 
-    final poId = const Uuid().v4();
-    final obligationId = const Uuid().v4();
+      final existing = await txn.query(
+        'SELECT id FROM ${LocalDatabaseSchema.tablePurchaseOrders} WHERE quotation_id = ? AND merchant_id = ?',
+        [quotationId, merchantId],
+      );
+      if (existing.isNotEmpty || (qRows.first['is_accepted'] as num?) == 1) {
+        throw StateError('This quotation has already been approved');
+      }
 
-    // 1. Mark quotation as accepted
-    await driver.execute(
-      '''
-      UPDATE ${LocalDatabaseSchema.tableSupplierQuotations}
-      SET is_accepted = 1
-      WHERE id = ?
-      ''',
-      [quotationId],
-    );
+      final quote = SupplierQuotationModel.fromMap(qRows.first);
+      final now = DateTime.now().toUtc();
+      final poId = const Uuid().v4();
+      final obligationId = const Uuid().v4();
 
-    // 2. Create Purchase Order record
-    await driver.execute(
-      '''
-      INSERT INTO ${LocalDatabaseSchema.tablePurchaseOrders} (
-        id, merchant_id, purchase_request_id, quotation_id, supplier_id,
-        supplier_name, item_name, quantity, unit, total_amount_minor_units,
-        status, delivery_status, quality_status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ''',
-      [
-        poId,
-        merchantId,
-        quote.purchaseRequestId,
-        quote.id,
-        quote.supplierId,
-        quote.supplierName,
-        quote.itemName,
-        quote.quantity,
-        quote.unit,
-        quote.totalLandedCostMinorUnits,
-        'CONFIRMED',
-        'PENDING',
-        'PENDING',
-        now.toIso8601String(),
-      ],
-    );
+      // 1. Mark quotation as accepted
+      await txn.execute(
+        '''
+        UPDATE ${LocalDatabaseSchema.tableSupplierQuotations}
+        SET is_accepted = 1
+        WHERE id = ? AND merchant_id = ?
+        ''',
+        [quotationId, merchantId],
+      );
 
-    // 3. Create Outgoing Supplier Obligation
-    final obligation = SupplierObligationModel(
-      id: obligationId,
-      merchantId: merchantId,
-      purchaseOrderId: poId,
-      supplierId: quote.supplierId,
-      supplierName: quote.supplierName,
-      totalObligationMinorUnits: quote.totalLandedCostMinorUnits,
-      settledMinorUnits: 0,
-      outstandingMinorUnits: quote.totalLandedCostMinorUnits,
-      dueDate: paymentDueDate,
-      status: 'PENDING',
-      createdAt: now,
-    );
+      // 2. Create Purchase Order record (copies the agreed commercial values)
+      await txn.execute(
+        '''
+        INSERT INTO ${LocalDatabaseSchema.tablePurchaseOrders} (
+          id, merchant_id, purchase_request_id, quotation_id, supplier_id,
+          supplier_name, item_name, quantity, unit, total_amount_minor_units,
+          status, delivery_status, quality_status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''',
+        [
+          poId,
+          merchantId,
+          quote.purchaseRequestId,
+          quote.id,
+          quote.supplierId,
+          quote.supplierName,
+          quote.itemName,
+          quote.quantity,
+          quote.unit,
+          quote.totalLandedCostMinorUnits,
+          'CONFIRMED',
+          'PENDING',
+          'PENDING',
+          now.toIso8601String(),
+        ],
+      );
 
-    await driver.execute(
-      '''
-      INSERT INTO ${LocalDatabaseSchema.tableSupplierObligations} (
-        id, merchant_id, purchase_order_id, supplier_id, supplier_name,
-        total_obligation_minor_units, settled_minor_units, outstanding_minor_units,
-        due_date, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ''',
-      [
-        obligation.id,
-        obligation.merchantId,
-        obligation.purchaseOrderId,
-        obligation.supplierId,
-        obligation.supplierName,
-        obligation.totalObligationMinorUnits,
-        obligation.settledMinorUnits,
-        obligation.outstandingMinorUnits,
-        obligation.dueDate.toIso8601String(),
-        obligation.status,
-        obligation.createdAt.toIso8601String(),
-      ],
-    );
+      // 3. The originating request is no longer OPEN (it becomes an order)
+      if (quote.purchaseRequestId != null) {
+        await txn.execute(
+          '''
+          UPDATE ${LocalDatabaseSchema.tablePurchaseRequests}
+          SET status = 'ORDERED', updated_at = ?
+          WHERE id = ? AND merchant_id = ? AND status = 'OPEN'
+          ''',
+          [now.toIso8601String(), quote.purchaseRequestId, merchantId],
+        );
+      }
+
+      // 4. Create Outgoing Supplier Obligation (pending; never marked paid here)
+      obligation = SupplierObligationModel(
+        id: obligationId,
+        merchantId: merchantId,
+        purchaseOrderId: poId,
+        supplierId: quote.supplierId,
+        supplierName: quote.supplierName,
+        totalObligationMinorUnits: quote.totalLandedCostMinorUnits,
+        settledMinorUnits: 0,
+        outstandingMinorUnits: quote.totalLandedCostMinorUnits,
+        dueDate: paymentDueDate,
+        status: 'PENDING',
+        createdAt: now,
+      );
+
+      await txn.execute(
+        '''
+        INSERT INTO ${LocalDatabaseSchema.tableSupplierObligations} (
+          id, merchant_id, purchase_order_id, supplier_id, supplier_name,
+          total_obligation_minor_units, settled_minor_units, outstanding_minor_units,
+          due_date, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''',
+        [
+          obligation.id,
+          obligation.merchantId,
+          obligation.purchaseOrderId,
+          obligation.supplierId,
+          obligation.supplierName,
+          obligation.totalObligationMinorUnits,
+          obligation.settledMinorUnits,
+          obligation.outstandingMinorUnits,
+          obligation.dueDate.toIso8601String(),
+          obligation.status,
+          obligation.createdAt.toIso8601String(),
+        ],
+      );
+    });
 
     return obligation;
   }
