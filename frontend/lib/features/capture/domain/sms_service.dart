@@ -164,10 +164,12 @@ class SmsService {
         sortOrder: [OrderBy(SmsColumn.DATE, sort: Sort.ASC)],
       );
 
-      // Bound per-sync batch size for low-resource Android memory safety
+      // Bound per-sync batch size for low-resource Android memory safety.
+      // Process the OLDEST [maxBatch] messages first (since sorted ASC) so the
+      // checkpoint advances chronologically without skipping earlier messages.
       const int maxBatch = 100;
       final boundedMessages = messages.length > maxBatch
-          ? messages.sublist(messages.length - maxBatch)
+          ? messages.sublist(0, maxBatch)
           : messages;
 
       int maxSeenTsMs = lastCheckpointMs ?? 0;
