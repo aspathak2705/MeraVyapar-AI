@@ -1,3 +1,9 @@
+/// NOTE (Architecture Audit):
+/// Despite historical file naming ('procurement_voice_assistant.dart'), this file contains
+/// zero speech, audio, or microphone dependencies. It contains the pure, deterministic
+/// text-based regex requirement parser (ProcurementRequirementParser) for kirana procurement notes.
+library;
+
 import 'dart:core';
 
 class ParsedRequirementDraft {

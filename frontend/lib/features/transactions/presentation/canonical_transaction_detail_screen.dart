@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../../core/money/money.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../l10n/app_localizations.dart';
 import '../domain/canonical_transaction_model.dart';
+import '../domain/category_engine.dart';
 
 class CanonicalTransactionDetailScreen extends StatelessWidget {
   final CanonicalTransactionModel transaction;
@@ -16,7 +18,7 @@ class CanonicalTransactionDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isMoneyIn = transaction.transactionType == 'MONEY_IN';
+    final isMoneyIn = transaction.transactionType == 'MONEY_IN' || transaction.transactionType == 'CREDIT';
     final status = transaction.reconciliationStatus;
     final formattedAmt = transaction.amount != null
         ? '${isMoneyIn ? "+" : "-"} ${Money.formatInr(Money.parseInrToPaise(transaction.amount!))}'
@@ -26,6 +28,19 @@ class CanonicalTransactionDetailScreen extends StatelessWidget {
     final statusText = isReconciled
         ? (l10n?.reconciledStatus ?? 'Reconciled')
         : (status == 'REQUIRES_REVIEW' ? (l10n?.needsReviewStatus ?? 'Needs Review') : (l10n?.unresolvedStatus ?? status));
+
+    final catResult = CategoryEngine.categorize(
+      merchant: transaction.counterpartyName,
+      description: transaction.description,
+    );
+
+    final tierDisplay = catResult.tier == 'TIER_1_ALIAS'
+        ? 'Deterministic Merchant Alias'
+        : (catResult.tier == 'TIER_2_NARRATION'
+            ? 'Narration Pattern Match'
+            : (catResult.tier == 'TIER_3_STATISTICAL'
+                ? 'Statistical Token Association'
+                : 'Safe General Default'));
 
     return Scaffold(
       appBar: AppBar(
@@ -40,16 +55,16 @@ class CanonicalTransactionDetailScreen extends StatelessWidget {
       ),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
+          padding: const EdgeInsets.all(20.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // 1. Core Transaction Summary Card
               Card(
                 elevation: 0,
-                color: const Color(0xFFF8FAFC),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: Color(0xFFE2E8F0)),
+                  borderRadius: BorderRadius.circular(16),
+                  side: const BorderSide(color: AppColors.lightBorder),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(20.0),
@@ -59,20 +74,23 @@ class CanonicalTransactionDetailScreen extends StatelessWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            transaction.counterpartyName ?? (l10n?.counterparty ?? 'Canonical Record'),
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF0F172A),
+                          Expanded(
+                            child: Text(
+                              transaction.counterpartyName ?? (l10n?.counterparty ?? 'Canonical Record'),
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.lightTextPrimary,
+                              ),
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(
                               color: isReconciled
-                                  ? const Color(0xFFDCFCE7)
-                                  : const Color(0xFFFEF3C7),
+                                  ? AppColors.successLight
+                                  : AppColors.warningLight,
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Text(
@@ -81,8 +99,8 @@ class CanonicalTransactionDetailScreen extends StatelessWidget {
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
                                 color: isReconciled
-                                    ? const Color(0xFF166534)
-                                    : const Color(0xFFD97706),
+                                    ? AppColors.success
+                                    : AppColors.warning,
                               ),
                             ),
                           ),
@@ -93,32 +111,148 @@ class CanonicalTransactionDetailScreen extends StatelessWidget {
                         Text(
                           formattedAmt,
                           style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold,
-                            color: isMoneyIn ? const Color(0xFF166534) : const Color(0xFF991B1B),
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                            color: isMoneyIn ? AppColors.success : AppColors.error,
                           ),
                         ),
-                      const SizedBox(height: 8),
-                      Text('${l10n?.paymentMethod ?? 'Payment Mode'}: ${transaction.paymentMode}', style: const TextStyle(color: Color(0xFF64748B))),
-                      if (transaction.transactionReference != null)
-                        Text('${l10n?.reference ?? 'Reference'}: ${transaction.transactionReference}', style: const TextStyle(color: Color(0xFF64748B))),
+                      const SizedBox(height: 12),
+                      Text(
+                        '${l10n?.paymentMethod ?? 'Payment Mode'}: ${transaction.paymentMode}',
+                        style: const TextStyle(color: AppColors.lightTextSecondary, fontSize: 13),
+                      ),
+                      if (transaction.occurredAt != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Timestamp: ${transaction.occurredAt}',
+                          style: const TextStyle(color: AppColors.lightTextSecondary, fontSize: 13),
+                        ),
+                      ],
+                      if (transaction.transactionReference != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          '${l10n?.reference ?? 'Reference'}: ${transaction.transactionReference}',
+                          style: const TextStyle(color: AppColors.lightTextSecondary, fontSize: 13),
+                        ),
+                      ],
+                      if (transaction.description != null && transaction.description!.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Description: ${transaction.description}',
+                          style: const TextStyle(color: AppColors.lightTextSecondary, fontSize: 13),
+                        ),
+                      ],
                     ],
                   ),
                 ),
               ),
+
+              const SizedBox(height: 16),
+
+              // 2. CategoryLite Intelligence Card
+              Card(
+                elevation: 0,
+                color: AppColors.subtleLavender,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: const BorderSide(color: AppColors.lightBorder),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(Icons.category_rounded, size: 18, color: AppColors.primaryPurple),
+                              SizedBox(width: 8),
+                              Text(
+                                'Category Intelligence',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.primaryPurple,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: AppColors.lightLavender,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '${(catResult.confidence * 100).toInt()}% Confidence',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.primaryPurple,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: AppColors.primaryPurple,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              catResult.category.replaceAll('_', ' '),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              tierDisplay,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.lightTextSecondary,
+                                fontStyle: FontStyle.italic,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        catResult.explanation,
+                        style: const TextStyle(fontSize: 12, color: AppColors.lightTextSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
               const SizedBox(height: 24),
+
+              // 3. Evidence Provenance Chain
               Text(
                 l10n?.evidenceProvenanceChain ?? 'Evidence Provenance Chain',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.lightTextPrimary),
               ),
               const SizedBox(height: 8),
               const Text(
                 'Canonical transactions map directly to underlying evidence candidates without overwriting original records.',
-                style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                style: TextStyle(fontSize: 13, color: AppColors.lightTextSecondary),
               ),
               const SizedBox(height: 16),
               if (transaction.candidateLinks.isEmpty)
-                const Text('No candidate links recorded.', style: TextStyle(color: Color(0xFF94A3B8)))
+                const Text('No candidate links recorded.', style: TextStyle(color: AppColors.lightTextMuted))
               else
                 ListView.builder(
                   shrinkWrap: true,
@@ -129,7 +263,7 @@ class CanonicalTransactionDetailScreen extends StatelessWidget {
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
                       child: ListTile(
-                        leading: const Icon(Icons.link, color: Color(0xFF2563EB)),
+                        leading: const Icon(Icons.link, color: AppColors.info),
                         title: Text('Candidate ID: ${link.transactionCandidateId}'),
                         subtitle: Text('Relationship: ${link.relationshipType} • Linked By: ${link.linkedBy}'),
                       ),

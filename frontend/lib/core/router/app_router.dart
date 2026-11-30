@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../api/api_client.dart';
 import '../config/env.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
@@ -76,7 +75,6 @@ class _AppRouterState extends ConsumerState<AppRouter>
   String _currentRoute = '/';
   final List<String> _navigationStack = ['/'];
   final Map<String, dynamic> _routeArgs = {};
-  Timer? _renderKeepAliveTimer;
 
   @override
   void initState() {
@@ -84,7 +82,6 @@ class _AppRouterState extends ConsumerState<AppRouter>
     WidgetsBinding.instance.addObserver(this);
     _initLocalSession();
     _setupCaptureListeners();
-    _startRenderKeepAlive();
   }
 
   @override
@@ -92,20 +89,6 @@ class _AppRouterState extends ConsumerState<AppRouter>
     if (state == AppLifecycleState.resumed) {
       SmsService().resume();
     }
-  }
-
-  void _startRenderKeepAlive() {
-    // Free Render instances spin down after inactivity (~15 min).
-    // Send lightweight health check probe every 50 seconds to keep gateway warm while merchant active.
-    _renderKeepAliveTimer?.cancel();
-    _renderKeepAliveTimer = Timer.periodic(const Duration(seconds: 50), (_) async {
-      try {
-        final client = ApiClient();
-        await client.get('/health');
-      } catch (_) {
-        // Silently swallow keep-alive failures
-      }
-    });
   }
 
   void _setupCaptureListeners() {
@@ -260,7 +243,6 @@ class _AppRouterState extends ConsumerState<AppRouter>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _renderKeepAliveTimer?.cancel();
     _pinController.dispose();
     _nameController.dispose();
     super.dispose();

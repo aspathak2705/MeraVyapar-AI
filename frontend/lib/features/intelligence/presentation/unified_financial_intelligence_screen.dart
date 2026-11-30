@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../domain/local_financial_intelligence_engine.dart';
 import '../domain/local_cashflow_forecasting_engine.dart';
@@ -314,36 +315,43 @@ class UnifiedFinancialIntelligenceScreen extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: dailyPoints.map((point) {
                 final ratio = maxPaise > 0 ? (point.totalExpensePaise / maxPaise).clamp(0.08, 1.0) : 0.08;
-                return Column(
-                  children: [
-                    Text(
-                      point.totalExpensePaise > 0 ? '₹${(point.totalExpenseInr).toInt()}' : '₹0',
-                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B)),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      width: 28,
-                      height: 64 * ratio,
-                      decoration: BoxDecoration(
-                        color: point.totalExpensePaise > 0 ? const Color(0xFFE11D48) : Colors.grey.shade300,
-                        borderRadius: BorderRadius.circular(6),
+                final topCatClean = point.topCategory != 'NONE' ? point.topCategory.replaceAll('_', ' ') : 'No expenses';
+                final semanticText = '${point.dayName}: ₹${point.totalExpenseInr.toInt()}, top category: $topCatClean';
+
+                return Semantics(
+                  label: semanticText,
+                  container: true,
+                  child: Column(
+                    children: [
+                      Text(
+                        point.totalExpensePaise > 0 ? '₹${(point.totalExpenseInr).toInt()}' : '₹0',
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppColors.lightTextSecondary),
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      point.dayName,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-                    ),
-                    if (point.topCategory != 'NONE')
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2.0),
-                        child: Text(
-                          point.topCategory.replaceAll('_', ' '),
-                          style: const TextStyle(fontSize: 8, color: Colors.grey),
-                          overflow: TextOverflow.ellipsis,
+                      const SizedBox(height: 6),
+                      Container(
+                        width: 28,
+                        height: 64 * ratio,
+                        decoration: BoxDecoration(
+                          color: point.totalExpensePaise > 0 ? AppColors.error : AppColors.lightBorder,
+                          borderRadius: BorderRadius.circular(6),
                         ),
                       ),
-                  ],
+                      const SizedBox(height: 6),
+                      Text(
+                        point.dayName,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                      ),
+                      if (point.topCategory != 'NONE')
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2.0),
+                          child: Text(
+                            point.topCategory.replaceAll('_', ' '),
+                            style: const TextStyle(fontSize: 8, color: AppColors.lightTextMuted),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                  ),
                 );
               }).toList(),
             ),
