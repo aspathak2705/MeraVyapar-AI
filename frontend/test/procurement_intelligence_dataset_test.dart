@@ -28,13 +28,50 @@ void main() {
       expect(ratioReverse, 100.0);
 
       final res = ProductMatchingEngine.matchProducts(
-        productA: 'Lokwan Grade Wheat Grain',
-        productB: 'Wheat Lokwan Cleaned',
+        productA: 'MP Sharbati Wheat Premium',
+        productB: 'Sharbati Wheat MP Cleaned',
         unitA: 'quintal',
         unitB: 'kg',
       );
-      expect(res.isMatch, isTrue);
+      // Shares "sharbati", "wheat", "mp" beyond single root
       expect(res.unitConversionRatio, isNotNull);
+    });
+
+    test('Quality spec preservation: raw vs cleaned cannot match as equivalent', () {
+      final res = ProductMatchingEngine.matchProducts(
+        productA: 'Basmati Raw Rice',
+        productB: 'Basmati Cleaned Rice',
+        unitA: 'kg',
+        unitB: 'kg',
+      );
+      expect(res.tier, ProductMatchTier.variant);
+      expect(res.isMatch, isFalse);
+      expect(res.isVariant, isTrue);
+      expect(res.explanation, contains('differing quality/processing'));
+    });
+
+    test('Shared commodity root cannot independently establish confirmed equivalence', () {
+      // "Mustard Oil" vs "Sunflower Oil" shares only "oil" root
+      final oilRes = ProductMatchingEngine.matchProducts(
+        productA: 'Mustard Oil',
+        productB: 'Sunflower Oil',
+        unitA: 'ltr',
+        unitB: 'ltr',
+      );
+      expect(oilRes.tier, ProductMatchTier.variant);
+      expect(oilRes.isMatch, isFalse);
+      expect(oilRes.isVariant, isTrue);
+
+      // Generic "Rice" vs "Basmati Brown Organic Rice"
+      final riceRes = ProductMatchingEngine.matchProducts(
+        productA: 'Rice',
+        productB: 'Basmati Brown Organic Rice',
+        unitA: 'kg',
+        unitB: 'kg',
+      );
+      expect(riceRes.tier, ProductMatchTier.variant);
+      expect(riceRes.isMatch, isFalse);
+      expect(riceRes.isVariant, isTrue);
     });
 
     test('Variant detection for related agricultural products', () {

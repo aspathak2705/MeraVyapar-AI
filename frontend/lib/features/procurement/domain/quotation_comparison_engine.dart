@@ -373,14 +373,16 @@ class QuotationComparisonEngine {
           : ' (Note: No prior purchase history with this vendor).';
 
       if (learningPreferences != null && learningPreferences.learningEnabled && !recommended.isLowestPrice) {
-        reason = '${recommended.quotation.supplierName} recommended via local procurement learning (Utility: ${recommended.utilityScore.toStringAsFixed(1)}/100, Reliability: ${(learningPreferences.reliabilityWeight * 100).toInt()}%, Speed: ${(learningPreferences.leadTimeWeight * 100).toInt()}%).' +
-            ' Landed cost: ₹${recommended.quotation.totalLandedCostInr.toStringAsFixed(2)}.' +
-            memNote;
+        reason = '${recommended.quotation.supplierName} recommended via local procurement learning (Utility: ${recommended.utilityScore.toStringAsFixed(1)}/100, Reliability: ${(learningPreferences.reliabilityWeight * 100).toInt()}%, Speed: ${(learningPreferences.leadTimeWeight * 100).toInt()}%).'
+            ' Landed cost: ₹${recommended.quotation.totalLandedCostInr.toStringAsFixed(2)}.'
+            '$memNote';
       } else {
-        reason = '${recommended.quotation.supplierName} offers best commercial value with verified landed cost of ₹${recommended.quotation.totalLandedCostInr.toStringAsFixed(2)}.' +
-            (diffToNext > 0 ? ' Saves ₹${diffToNext.toStringAsFixed(2)} vs next alternative.' : '') +
-            memNote +
-            (recommended.isIncomplete ? ' (Note: Incomplete details flagged for verification).' : '');
+        final savingsText = diffToNext > 0 ? ' Saves ₹${diffToNext.toStringAsFixed(2)} vs next alternative.' : '';
+        final incompleteText = recommended.isIncomplete ? ' (Note: Incomplete details flagged for verification).' : '';
+        reason = '${recommended.quotation.supplierName} offers best commercial value with verified landed cost of ₹${recommended.quotation.totalLandedCostInr.toStringAsFixed(2)}.'
+            '$savingsText'
+            '$memNote'
+            '$incompleteText';
       }
     }
 

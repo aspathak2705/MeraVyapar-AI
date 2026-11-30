@@ -86,8 +86,15 @@ $$C_{\text{overall}} = 0.35 \cdot C_{\text{amount}} + 0.35 \cdot C_{\text{direct
 | :--- | :--- | :--- | :---: | :---: |
 | **Tier 1: Deterministic Alias** | Known merchant dictionary (Swiggy, DMart, Jio, Indian Oil, Zerodha, Apollo) | 12 core merchant classes | $0.96$ | $100\%$ precision on known brands |
 | **Tier 2: Narration Patterns** | Regex substring matching on transaction description (salary, rent, atm cash, chg, gst) | 7 statutory/routine classes | $0.92 - 0.95$ | $100\%$ precision on narration terms |
-| **Tier 3: Statistical Log-Odds** | Token log-odds scoring derived from M2 dataset | 21 canonical categories | $0.70 - 0.92$ | **96.91% test accuracy** (held-out set) |
+| **Tier 3: Statistical Log-Odds** | Token log-odds scoring derived from M2 dataset | 21 canonical categories | $0.70 - 0.92$ | **96.91% test accuracy** (held-out synthetic split) |
 | **Tier 4: Fallback** | Unclassified counterparty default | `OTHER_EXPENSE` | $0.30$ | Safe default; zero false attribution |
+
+> [!NOTE]
+> **M2 Synthetic Dataset Evaluation Limits & Held-Out Context**:
+> The 96.91% (188/194) accuracy metric represents empirical performance on the held-out test split of the synthetic M2 dataset (random seed 42, 80/20 train/test split, 776 train / 194 test). Detailed dataset inspection reveals:
+> 1. **Synthetic Duplication**: 28 exact duplicate narration strings exist across train and test splits due to template repetition in generation (e.g., "property owner neft", "annual card fee", "paid urban company for a haircut").
+> 2. **Small Support for Infrequent Classes**: 8 categories have fewer than 10 test samples in the split (Salary: 4, Education: 4, Shopping: 6, Loan: 6, Hospital: 7, Internal Transfer: 7, Eating Out: 8, Travel: 9).
+> 3. **Production Scope**: This metric is an observed benchmark on synthetic templates, not a universal guarantee on diverse real-world Indian merchant records. When unseen counterparties or ambiguous descriptions occur, CategoryLite safely routes to `TIER_4_FALLBACK` (`OTHER_EXPENSE`, confidence 0.30) without failing or blocking canonical ledger entry.
 
 ### 5.2 Daily & Weekly Expense Intelligence
 
@@ -104,7 +111,7 @@ $$C_{\text{overall}} = 0.35 \cdot C_{\text{amount}} + 0.35 \cdot C_{\text{direct
 | Engine Capability | Formulation / Test Method | Baseline Architecture | KharidNiti Implementation | Evaluation Status |
 | :--- | :--- | :--- | :--- | :--- |
 | **Total Landed Cost Arithmetic** | $TLC = (P_{\text{base}} \times Q) + GST + Freight + Misc$ | Probabilistic / Floating Point | 100% Exact Integer Paise | **VERIFIED IN CI (0 error)** |
-| **Product Equivalence Matching (K1)**| Jaccard token overlap + containment + stopword normalization | String equality only | Jaccard $\ge 0.65$ or containment $\ge 0.70$ with convertible units | **98.58% Precision** |
+| **Product Equivalence Matching (K1)**| Jaccard token overlap + containment + stopword normalization | String equality only | Jaccard $\ge 0.65$ or containment $\ge 0.70$ with convertible units | **98.58% Precision (Pairwise Equivalence)** |
 | **Product Variant Detection (K1)** | Common commodity roots (`rice`, `wheat`, `dal`, `onion`, `oil`) | Not supported | Detects distinct variety/grade under shared commodity family | **VERIFIED IN CI UNIT SUITE** |
 | **Unit Normalization & Conversion** | Canonical conversion factors (quintal=100kg, ton=1000kg, doz=12pc) | String map only | Automatic price-per-unit scaling across convertible unit families | **VERIFIED IN CI UNIT SUITE** |
 | **Mandi Price Benchmark (K2 & K3)** | Modal, min, max, p25, p75 per kg across 320 Mandi commodities | Not supported | Compares quotation landed cost against Agmarknet modal price; evaluates market bands | **VERIFIED IN CI UNIT SUITE** |
@@ -112,6 +119,12 @@ $$C_{\text{overall}} = 0.35 \cdot C_{\text{amount}} + 0.35 \cdot C_{\text{direct
 | **Defect Rate Normalization** | $N=100, \text{defects}=2$ vs $N=1, \text{defects}=1$ | Unnormalized penalty ($2 \times 0.25 = 0.50$) | Rate-normalized dual-signal Laplace quality ($0.971$ vs $0.333$) | **VERIFIED IN CI UNIT SUITE** |
 | **Signal Separation** | Supplier Outcome vs Merchant Preference | Outcome distorted merchant weights | Outcomes isolated to Supplier Memory; preferences adapt strictly on merchant decision | **VERIFIED IN CI UNIT SUITE** |
 | **Preference Adaptation Step** | $\Delta w = \pm 0.05$, bounds $[0.10, 0.70]$ | Heuristic weight shift | Normalized step $\eta=0.05$, exact $\sum w_i = 1.00$ sum | **VERIFIED IN CI UNIT SUITE** |
+
+> [!NOTE]
+> **Product Matching Precision vs Retrieval Recall Scope**:
+> The 98.58% precision metric measures pairwise candidate verification accuracy (guaranteeing that candidate items matched by the engine are genuinely equivalent products, without collapsing commercial grades). It does NOT measure universal recall or discovery across arbitrarily heterogeneous merchant catalogs. To prevent dangerous false equivalences:
+> 1. Conflicting quality modifiers (`cleaned`, `unpolished`, `sortex`, `grade`, `raw`, `organic`) strictly block `exact` equivalence and force `ProductMatchTier.variant`.
+> 2. Shared root commodity family names (`rice`, `wheat`, `oil`, `dal`) cannot independently establish equivalence; without matching specific tokens, candidates are classified as variants.
 
 ### 6.2 Supplier Reliability Dual-Signal Formulation
 

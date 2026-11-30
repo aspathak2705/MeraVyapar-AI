@@ -45,10 +45,12 @@ class ProductMatchResult {
 class ProductMatchingEngine {
   static final Set<String> _stopwords = {
     'and', 'or', 'with', 'for', 'in', 'of', 'at', 'the', 'a', 'an', 'to',
-    'per', 'box', 'packet', 'pack', 'pcs', 'kg', 'ltr', 'grade', 'quality',
-    'fresh', 'pure', 'premium', 'best', 'std', 'standard', 'cleaned',
-    'grain', 'grains', 'seed', 'seeds', 'raw', 'unpolished', 'polished',
-    'sortex', 'organic',
+    'per', 'box', 'packet', 'pack', 'pcs', 'kg', 'ltr', 'best',
+  };
+
+  static final Set<String> _qualityModifiers = {
+    'raw', 'cleaned', 'unpolished', 'polished', 'sortex', 'broken',
+    'boiled', 'steamed', 'roasted', 'fried', 'organic', 'grade',
   };
 
   static final Set<String> _commodityRoots = {
@@ -227,7 +229,20 @@ class ProductMatchingEngine {
         (tokensA.intersection(_commodityRoots).isNotEmpty &&
          tokensA.intersection(_commodityRoots).intersection(tokensB.intersection(_commodityRoots)).isNotEmpty);
 
-    if ((effectiveScore >= 0.65 || (containmentScore >= 0.70 && unitsCompatible)) && unitsCompatible) {
+    // Detect if ONLY commodity roots are shared (e.g. "Mustard Oil" vs "Sunflower Oil" -> only "oil" shared)
+    final bool onlyRootShared = intersection.isNotEmpty && intersection.difference(_commodityRoots).isEmpty;
+
+    // Detect conflicting quality attributes (e.g. "raw" vs "cleaned", "unpolished" vs "sortex")
+    final qualityA = tokensA.intersection(_qualityModifiers);
+    final qualityB = tokensB.intersection(_qualityModifiers);
+    final bool hasConflictingQuality = qualityA.isNotEmpty &&
+        qualityB.isNotEmpty &&
+        (!qualityA.containsAll(qualityB) || !qualityB.containsAll(qualityA));
+
+    if ((effectiveScore >= 0.65 || (containmentScore >= 0.75 && unitsCompatible)) &&
+        unitsCompatible &&
+        !onlyRootShared &&
+        !hasConflictingQuality) {
       return ProductMatchResult(
         tier: ProductMatchTier.equivalent,
         similarityScore: double.parse(effectiveScore.toStringAsFixed(2)),
@@ -238,7 +253,18 @@ class ProductMatchingEngine {
         unitConversionRatio: unitRatio,
         explanation: 'Equivalent product: shared attributes ${intersection.toList()}',
       );
-    } else if (effectiveScore >= 0.35 || sharesCommodityFamily) {
+    } else if (effectiveScore >= 0.25 || sharesCommodityFamily || hasConflictingQuality || onlyRootShared) {
+      String explanation;
+      if (hasConflictingQuality) {
+        explanation = 'Product variant: differing quality/processing specification (${qualityA.toList()} vs ${qualityB.toList()})';
+      } else if (onlyRootShared) {
+        explanation = 'Product variant: shares commodity family (${intersection.toList()}) with distinct variety or grade';
+      } else if (sharesCommodityFamily) {
+        explanation = 'Product variant: shares commodity family (${sharedCommodity.toList()}) with distinct variety or grade';
+      } else {
+        explanation = 'Product variant: shares commodity family but differs in grade/variety';
+      }
+
       return ProductMatchResult(
         tier: ProductMatchTier.variant,
         similarityScore: double.parse(effectiveScore.toStringAsFixed(2)),
@@ -247,9 +273,7 @@ class ProductMatchingEngine {
         normalizedItemA: normA,
         normalizedItemB: normB,
         unitConversionRatio: unitRatio,
-        explanation: sharesCommodityFamily
-            ? 'Product variant: shares commodity family (${sharedCommodity.toList()}) with distinct variety or grade'
-            : 'Product variant: shares commodity family but differs in grade/variety',
+        explanation: explanation,
       );
     } else {
       return ProductMatchResult(

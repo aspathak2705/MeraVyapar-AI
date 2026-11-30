@@ -414,8 +414,8 @@ class LocalFinancialIntelligenceEngine {
       dateList.add(d);
     }
 
-    final startIso = '${dateList.first.toIso8601String().substring(0, 10)}T00:00:00';
-    final endIso = '${dateList.last.toIso8601String().substring(0, 10)}T23:59:59';
+    final startDateStr = dateList.first.toIso8601String().substring(0, 10);
+    final endDateStr = dateList.last.toIso8601String().substring(0, 10);
 
     final rows = await driver.query(
       '''
@@ -423,10 +423,10 @@ class LocalFinancialIntelligenceEngine {
       FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
       WHERE merchant_id = ?
         AND transaction_type IN ('DEBIT', 'MONEY_OUT')
-        AND occurred_at >= ? AND occurred_at <= ?
+        AND substr(occurred_at, 1, 10) >= ? AND substr(occurred_at, 1, 10) <= ?
       ORDER BY occurred_at ASC
       ''',
-      [merchantId, startIso, endIso],
+      [merchantId, startDateStr, endDateStr],
     );
 
     // Group rows by YYYY-MM-DD
@@ -499,8 +499,8 @@ class LocalFinancialIntelligenceEngine {
     int totalPaise = 0;
     final categoryTotals = <String, int>{};
 
-    final startIso = '${monday.toIso8601String().substring(0, 10)}T00:00:00';
-    final endIso = '${sunday.toIso8601String().substring(0, 10)}T23:59:59';
+    final startStr = monday.toIso8601String().substring(0, 10);
+    final endStr = sunday.toIso8601String().substring(0, 10);
 
     final driver = _dbService.driver;
     if (driver != null) {
@@ -510,9 +510,9 @@ class LocalFinancialIntelligenceEngine {
         FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
         WHERE merchant_id = ?
           AND transaction_type IN ('DEBIT', 'MONEY_OUT')
-          AND occurred_at >= ? AND occurred_at <= ?
+          AND substr(occurred_at, 1, 10) >= ? AND substr(occurred_at, 1, 10) <= ?
         ''',
-        [merchantId, startIso, endIso],
+        [merchantId, startStr, endStr],
       );
 
       for (final r in rows) {
@@ -527,8 +527,6 @@ class LocalFinancialIntelligenceEngine {
     }
 
     final avgDaily = dayPoints.isNotEmpty ? (totalPaise ~/ dayPoints.length) : 0;
-    final startStr = monday.toIso8601String().substring(0, 10);
-    final endStr = sunday.toIso8601String().substring(0, 10);
 
     return WeeklyExpenseBreakdown(
       weekLabel: 'Week of $startStr to $endStr',
@@ -549,14 +547,14 @@ class LocalFinancialIntelligenceEngine {
     final driver = _dbService.driver;
     if (driver == null) return {};
 
-    final cutoff = DateTime.now().subtract(Duration(days: days)).toIso8601String();
+    final cutoff = DateTime.now().subtract(Duration(days: days)).toIso8601String().substring(0, 10);
     final rows = await driver.query(
       '''
       SELECT amount_minor_units, counterparty_name, description
       FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
       WHERE merchant_id = ?
         AND transaction_type IN ('DEBIT', 'MONEY_OUT')
-        AND occurred_at >= ?
+        AND substr(occurred_at, 1, 10) >= ?
       ''',
       [merchantId, cutoff],
     );
