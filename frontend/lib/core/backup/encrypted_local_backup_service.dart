@@ -283,7 +283,7 @@ class EncryptedLocalBackupService {
       final aad = utf8.encode('MERAVYAPAR_ENCRYPTED_BACKUP_V3:$currentBackupVersion:$salt:$nonceHex');
       final computedTag = Hmac(sha256, macKey).convert([...aad, ...ciphertext]).toString();
 
-      if (computedTag != authTag) {
+      if (!_constantTimeEquals(computedTag, authTag)) {
         return const BackupPackageResult(
           success: false,
           errorMessage: 'Authentication failed: invalid passphrase or tampered backup payload',
@@ -323,11 +323,21 @@ class EncryptedLocalBackupService {
       final stagingEvidenceDir = Directory(p.join(stagingDir.path, 'evidence'));
       await stagingEvidenceDir.create(recursive: true);
 
+      final evidenceRootPath = p.canonicalize(p.join(docsDir.path, 'evidence'));
       for (final entry in evidenceMap.entries) {
         final relPath = p.normalize(entry.key).replaceAll('\\', '/');
         // Canonical Path Traversal Protection
-        if (relPath.startsWith('/') || relPath.contains('../') || relPath.contains('..\\')) {
+        if (relPath.startsWith('/') ||
+            relPath == '..' ||
+            relPath.contains('../') ||
+            relPath.contains('..\\') ||
+            !relPath.startsWith('evidence/')) {
           throw StateError('Security violation: illegal path in backup package: $relPath');
+        }
+
+        final targetFile = File(p.join(docsDir.path, relPath));
+        if (!p.isWithin(evidenceRootPath, p.canonicalize(targetFile.path))) {
+          throw StateError('Security violation: path escapes evidence root: $relPath');
         }
 
         final bytes = base64Decode(entry.value as String);
@@ -336,7 +346,6 @@ class EncryptedLocalBackupService {
           throw StateError('Evidence binary checksum validation failed for $relPath');
         }
 
-        final targetFile = File(p.join(docsDir.path, relPath));
         await targetFile.parent.create(recursive: true);
         await targetFile.writeAsBytes(bytes, flush: true);
       }
@@ -439,5 +448,14 @@ class EncryptedLocalBackupService {
       result.add(int.parse(hex.substring(i, i + 2), radix: 16));
     }
     return result;
+  }
+
+  bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    int diff = 0;
+    for (int i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
   }
 }

@@ -700,6 +700,7 @@ class _AppRouterState extends ConsumerState<AppRouter>
 
       default:
         return HomeShellScreen(
+          onSignOut: _handleLockWorkspace,
           onAddPaymentReceived: () => _showManualEntryDialog(context,
               merchantId, ref.read(localCanonicalTransactionRepositoryProvider),
               defaultType: 'CREDIT'),
@@ -713,6 +714,20 @@ class _AppRouterState extends ConsumerState<AppRouter>
           onNavigateToRoute: _navigateTo,
         );
     }
+  }
+
+  void _handleLockWorkspace() {
+    ref.read(localAuthRepositoryProvider).lockSession();
+    _pinController.clear();
+    setState(() {
+      _authStatus = LocalAuthStatus.locked;
+      _currentRoute = '/';
+      _navigationStack
+        ..clear()
+        ..add('/');
+      _routeArgs.clear();
+      _errorMessage = null;
+    });
   }
 
   void _showManualEntryDialog(
