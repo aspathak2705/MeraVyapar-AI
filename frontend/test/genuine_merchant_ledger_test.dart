@@ -3,6 +3,7 @@ import 'package:frontend/core/database/local_database_service.dart';
 import 'package:frontend/core/database/local_database_schema.dart';
 import 'package:frontend/core/money/money.dart';
 import 'package:frontend/features/transactions/data/local_canonical_transaction_repository.dart';
+import 'package:frontend/features/intelligence/data/local_financial_intelligence_repository.dart';
 import 'package:frontend/features/intelligence/domain/local_financial_intelligence_engine.dart';
 
 class MockLedgerDatabaseDriver implements LocalDatabaseDriver {
@@ -170,7 +171,9 @@ void main() {
         counterpartyName: 'Wholesale Distributor',
       );
 
-      final engine = LocalFinancialIntelligenceEngine(dbService: LocalDatabaseService.instance);
+      final engine = LocalFinancialIntelligenceEngine(
+        repository: LocalFinancialIntelligenceRepository(dbService: LocalDatabaseService.instance),
+      );
       final position = await engine.calculatePosition(merchantId: testMerchantId);
 
       expect(position.transactionCount, equals(2));

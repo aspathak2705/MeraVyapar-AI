@@ -3,6 +3,7 @@ import 'package:frontend/core/database/local_database_service.dart';
 import 'package:frontend/core/database/local_database_schema.dart';
 import 'package:frontend/features/capture/domain/sms_parser.dart';
 import 'package:frontend/features/capture/domain/sms_service.dart';
+import 'package:frontend/features/intelligence/data/local_financial_intelligence_repository.dart';
 import 'package:frontend/features/intelligence/domain/local_financial_intelligence_engine.dart';
 
 /// Test in-memory driver simulating SQLite behavior for isolated unit tests
@@ -502,7 +503,9 @@ void main() {
       );
 
       // 3. Compute Financial Position
-      final engine = LocalFinancialIntelligenceEngine(dbService: db);
+      final engine = LocalFinancialIntelligenceEngine(
+        repository: LocalFinancialIntelligenceRepository(dbService: db),
+      );
       final metrics = await engine.calculatePosition(merchantId: testMerchantId);
 
       expect(metrics.totalInflowsPaise, 125050);

@@ -1,5 +1,6 @@
 import 'package:uuid/uuid.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../data/local_financial_intelligence_repository.dart';
 import '../data/local_report_repository.dart';
 import 'generated_report_model.dart';
 import 'local_financial_intelligence_engine.dart';
@@ -21,7 +22,10 @@ class LocalReportGeneratorService {
     LocalFinancialIntelligenceEngine? finEngine,
   })  : _reportRepo = reportRepository,
         _profileRepo = businessProfileRepository,
-        _finEngine = finEngine ?? LocalFinancialIntelligenceEngine();
+        _finEngine = finEngine ??
+            LocalFinancialIntelligenceEngine(
+              repository: LocalFinancialIntelligenceRepository(),
+            );
 
   /// Generates a deterministic financial report from local ledger data in the chosen reportLanguage.
   Future<GeneratedReportModel> generateReport({

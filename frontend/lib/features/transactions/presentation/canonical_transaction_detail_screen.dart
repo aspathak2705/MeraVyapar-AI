@@ -163,19 +163,25 @@ class CanonicalTransactionDetailScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           const Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(Icons.category_rounded, size: 18, color: AppColors.primaryPurple),
                               SizedBox(width: 8),
-                              Text(
-                                'Category Intelligence',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.primaryPurple,
+                              Flexible(
+                                child: Text(
+                                  'Category Intelligence',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.primaryPurple,
+                                  ),
                                 ),
                               ),
                             ],
@@ -198,7 +204,10 @@ class CanonicalTransactionDetailScreen extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 10),
-                      Row(
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -215,15 +224,12 @@ class CanonicalTransactionDetailScreen extends StatelessWidget {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              tierDisplay,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppColors.lightTextSecondary,
-                                fontStyle: FontStyle.italic,
-                              ),
+                          Text(
+                            tierDisplay,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.lightTextSecondary,
+                              fontStyle: FontStyle.italic,
                             ),
                           ),
                         ],

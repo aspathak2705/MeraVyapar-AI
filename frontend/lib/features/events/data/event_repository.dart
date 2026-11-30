@@ -1,4 +1,5 @@
 import '../../../core/api/api_client.dart';
+import '../../intelligence/data/local_financial_intelligence_repository.dart';
 import '../../intelligence/domain/local_financial_intelligence_engine.dart';
 import '../domain/financial_event_model.dart';
 import '../domain/receivable_model.dart';
@@ -11,7 +12,10 @@ class EventRepository {
     ApiClient? apiClient,
     LocalFinancialIntelligenceEngine? localEngine,
   })  : _apiClient = apiClient ?? ApiClient(),
-        _localEngine = localEngine ?? LocalFinancialIntelligenceEngine();
+        _localEngine = localEngine ??
+            LocalFinancialIntelligenceEngine(
+              repository: LocalFinancialIntelligenceRepository(),
+            );
 
   Future<void> evaluateEvents() async {
     await _apiClient.post('/events/evaluate');

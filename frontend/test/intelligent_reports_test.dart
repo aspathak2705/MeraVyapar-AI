@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/core/database/local_database_service.dart';
 import 'package:frontend/core/database/local_database_schema.dart';
+import 'package:frontend/features/intelligence/data/local_financial_intelligence_repository.dart';
 import 'package:frontend/features/intelligence/data/local_report_repository.dart';
 import 'package:frontend/features/intelligence/domain/generated_report_model.dart';
 import 'package:frontend/features/intelligence/domain/local_report_generator_service.dart';
@@ -107,6 +108,9 @@ class FakeBusinessProfileRepository extends LocalBusinessProfileRepository {
 }
 
 class FakeFinancialIntelligenceEngine extends LocalFinancialIntelligenceEngine {
+  FakeFinancialIntelligenceEngine()
+      : super(repository: LocalFinancialIntelligenceRepository());
+
   @override
   Future<FinancialPositionMetrics> calculatePosition({required String merchantId}) async {
     return const FinancialPositionMetrics(

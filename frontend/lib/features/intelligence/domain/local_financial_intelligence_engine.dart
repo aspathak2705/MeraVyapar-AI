@@ -1,6 +1,5 @@
-import '../../../core/database/local_database_service.dart';
-import '../../../core/database/local_database_schema.dart';
 import '../../transactions/domain/category_engine.dart';
+import 'financial_intelligence_repository.dart';
 
 class DailyExpensePoint {
   final String date; // YYYY-MM-DD
@@ -117,30 +116,19 @@ class CounterpartyConcentration {
 }
 
 /// Deterministic on-device Financial Intelligence Engine.
-/// Computes explainable financial positions and metrics strictly from confirmed SQLite records.
+/// Computes explainable financial positions and metrics strictly from domain repository records.
 class LocalFinancialIntelligenceEngine {
-  final LocalDatabaseService _dbService;
+  final FinancialIntelligenceRepository _repository;
 
-  LocalFinancialIntelligenceEngine({LocalDatabaseService? dbService})
-      : _dbService = dbService ?? LocalDatabaseService.instance;
+  LocalFinancialIntelligenceEngine({required FinancialIntelligenceRepository repository})
+      : _repository = repository;
 
   /// Calculate comprehensive financial position metrics for the active merchant.
   Future<FinancialPositionMetrics> calculatePosition({
     required String merchantId,
   }) async {
-    final driver = _dbService.driver;
-    if (driver == null) throw StateError('Local database driver not initialized');
-
     // 1. Inflows & Outflows from Canonical Transactions
-    final txRows = await driver.query(
-      '''
-      SELECT transaction_type, amount_minor_units, occurred_at
-      FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
-      WHERE merchant_id = ?
-      ORDER BY occurred_at ASC
-      ''',
-      [merchantId],
-    );
+    final txRows = await _repository.getCanonicalTransactions(merchantId: merchantId);
 
     int totalInflows = 0;
     int totalOutflows = 0;
@@ -149,9 +137,9 @@ class LocalFinancialIntelligenceEngine {
 
     for (int i = 0; i < txRows.length; i++) {
       final r = txRows[i];
-      final type = (r['transaction_type'] as String?)?.toUpperCase() ?? 'UNKNOWN';
-      final paise = r['amount_minor_units'] as int? ?? 0;
-      final occurred = r['occurred_at'] as String? ?? '';
+      final type = r.transactionType;
+      final paise = r.amountMinorUnits;
+      final occurred = r.occurredAt;
 
       if (i == 0) oldestTx = occurred;
       newestTx = occurred;
@@ -167,14 +155,7 @@ class LocalFinancialIntelligenceEngine {
 
     // 2. Receivables and Payables from Payment Promises
     final nowIso = DateTime.now().toUtc().toIso8601String();
-    final promiseRows = await driver.query(
-      '''
-      SELECT direction, status, amount_minor_units, due_date
-      FROM ${LocalDatabaseSchema.tablePaymentPromises}
-      WHERE merchant_id = ? AND status != 'CANCELLED'
-      ''',
-      [merchantId],
-    );
+    final promiseRows = await _repository.getActivePaymentPromises(merchantId: merchantId);
 
     int totalReceivables = 0;
     int totalOverdueReceivables = 0;
@@ -183,10 +164,10 @@ class LocalFinancialIntelligenceEngine {
     int overdueCount = 0;
 
     for (final pr in promiseRows) {
-      final dir = (pr['direction'] as String?)?.toUpperCase() ?? 'EXPECTED_INCOMING';
-      final status = (pr['status'] as String?)?.toUpperCase() ?? 'OPEN';
-      final paise = pr['amount_minor_units'] as int? ?? 0;
-      final dueDate = pr['due_date'] as String? ?? '';
+      final dir = pr.direction;
+      final status = pr.status;
+      final paise = pr.amountMinorUnits;
+      final dueDate = pr.dueDate;
       final isOverdue = dueDate.isNotEmpty && dueDate.compareTo(nowIso) < 0;
 
       if (status == 'OPEN' || status == 'OVERDUE') {
@@ -203,31 +184,11 @@ class LocalFinancialIntelligenceEngine {
       }
     }
 
-    // 2b. Add Outgoing Supplier Obligations from Procurement (V4 integration)
-    try {
-      final obligationRows = await driver.query(
-        '''
-        SELECT outstanding_minor_units, status
-        FROM ${LocalDatabaseSchema.tableSupplierObligations}
-        WHERE merchant_id = ? AND status != 'FULFILLED'
-        ''',
-        [merchantId],
-      );
-      for (final ob in obligationRows) {
-        final outstandingPaise = ob['outstanding_minor_units'] as int? ?? 0;
-        totalPayables += outstandingPaise;
-      }
-    } catch (_) {}
+    // 2b. Add Outgoing Supplier Obligations from Procurement
+    totalPayables += await _repository.getPendingSupplierObligationsTotalPaise(merchantId: merchantId);
 
     // 3. Counterparty count
-    final cpRows = await driver.query(
-      '''
-      SELECT COUNT(*) as count FROM ${LocalDatabaseSchema.tableFinancialCounterparties}
-      WHERE merchant_id = ?
-      ''',
-      [merchantId],
-    );
-    final cpCount = cpRows.isNotEmpty ? (cpRows.first['count'] as int? ?? 0) : 0;
+    final cpCount = await _repository.getCounterpartyCount(merchantId: merchantId);
 
     return FinancialPositionMetrics(
       totalInflowsPaise: totalInflows,
@@ -251,82 +212,41 @@ class LocalFinancialIntelligenceEngine {
     required String merchantId,
     int limit = 5,
   }) async {
-    final driver = _dbService.driver;
-    if (driver == null) return [];
-
-    final rows = await driver.query(
-      '''
-      SELECT counterparty_name, SUM(amount_minor_units) as total_volume, COUNT(*) as tx_count
-      FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
-      WHERE merchant_id = ? AND counterparty_name IS NOT NULL
-      GROUP BY counterparty_name
-      ORDER BY total_volume DESC
-      LIMIT ?
-      ''',
-      [merchantId, limit],
-    );
-
-    // Get total overall volume to compute percentages
-    final totalRows = await driver.query(
-      '''
-      SELECT SUM(amount_minor_units) as grand_total
-      FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
-      WHERE merchant_id = ?
-      ''',
-      [merchantId],
-    );
-    final grandTotal = totalRows.isNotEmpty ? (totalRows.first['grand_total'] as int? ?? 1) : 1;
+    final rows = await _repository.getTopCounterpartyVolumes(merchantId: merchantId, limit: limit);
+    final grandTotal = await _repository.getTotalCanonicalVolumePaise(merchantId: merchantId);
 
     return rows.map((r) {
-      final name = r['counterparty_name'] as String? ?? 'Unknown';
-      final vol = r['total_volume'] as int? ?? 0;
-      final count = r['tx_count'] as int? ?? 0;
-      final pct = grandTotal > 0 ? (vol / grandTotal) * 100.0 : 0.0;
+      final pct = grandTotal > 0 ? (r.totalVolumePaise / grandTotal) * 100.0 : 0.0;
 
       return CounterpartyConcentration(
-        counterpartyName: name,
-        totalVolumePaise: vol,
+        counterpartyName: r.counterpartyName,
+        totalVolumePaise: r.totalVolumePaise,
         volumePercentage: double.parse(pct.toStringAsFixed(1)),
-        transactionCount: count,
+        transactionCount: r.transactionCount,
       );
     }).toList();
   }
 
-  /// Retrieve and deterministically prioritize receivables strictly from local SQLite payment promises.
+  /// Retrieve and deterministically prioritize receivables strictly from local payment promises.
   /// Categorizes into HIGH, MEDIUM, LOW priority based on overdue age, amount outstanding, and promise status.
   Future<List<Map<String, dynamic>>> getPrioritizedReceivables({
     required String merchantId,
   }) async {
-    final driver = _dbService.driver;
-    if (driver == null) return [];
-
     final now = DateTime.now().toUtc();
     final nowIso = now.toIso8601String();
 
-    final rows = await driver.query(
-      '''
-      SELECT p.*, c.phone_number as counterparty_phone
-      FROM ${LocalDatabaseSchema.tablePaymentPromises} p
-      LEFT JOIN ${LocalDatabaseSchema.tableFinancialCounterparties} c
-        ON p.counterparty_id = c.id
-      WHERE p.merchant_id = ?
-        AND UPPER(p.direction) = 'EXPECTED_INCOMING'
-        AND UPPER(p.status) NOT IN ('FULFILLED', 'CANCELLED', 'SETTLED')
-      ORDER BY p.due_date ASC
-      ''',
-      [merchantId],
-    );
+    final rows = await _repository.getOpenIncomingPromises(merchantId: merchantId);
 
     final List<Map<String, dynamic>> results = [];
 
     for (final r in rows) {
-      final promiseId = r['id'] as String;
-      final cpName = r['counterparty_name'] as String? ?? 'Counterparty';
-      final cpId = r['counterparty_id'] as String?;
-      final amountPaise = r['amount_minor_units'] as int? ?? 0;
-      final currency = r['currency'] as String? ?? 'INR';
-      final dueDateStr = r['due_date'] as String? ?? nowIso;
-      final promiseStatus = (r['status'] as String? ?? 'OPEN').toUpperCase();
+      final promiseId = r.id;
+      final cpName = r.counterpartyName;
+      final cpId = r.counterpartyId;
+      final amountPaise = r.amountMinorUnits;
+      final currency = r.currency;
+      final dueDateStr = r.dueDate.isNotEmpty ? r.dueDate : nowIso;
+      final promiseStatus = r.status;
 
       final dueDate = DateTime.tryParse(dueDateStr) ?? now;
       final diff = now.difference(dueDate);
@@ -395,15 +315,12 @@ class LocalFinancialIntelligenceEngine {
   }
 
   /// Calculates Daily Expense Points for the last [days] consecutive calendar days (e.g. 4-day view).
-  /// Strictly queries canonical local SQLite debit transactions.
+  /// Strictly processes canonical debit transactions from [FinancialIntelligenceRepository].
   Future<List<DailyExpensePoint>> getDailyExpensePoints({
     required String merchantId,
     int days = 4,
     DateTime? referenceDate,
   }) async {
-    final driver = _dbService.driver;
-    if (driver == null) return [];
-
     final ref = referenceDate ?? DateTime.now();
     final dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -417,22 +334,16 @@ class LocalFinancialIntelligenceEngine {
     final startDateStr = dateList.first.toIso8601String().substring(0, 10);
     final endDateStr = dateList.last.toIso8601String().substring(0, 10);
 
-    final rows = await driver.query(
-      '''
-      SELECT amount_minor_units, occurred_at, counterparty_name, description
-      FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
-      WHERE merchant_id = ?
-        AND transaction_type IN ('DEBIT', 'MONEY_OUT')
-        AND substr(occurred_at, 1, 10) >= ? AND substr(occurred_at, 1, 10) <= ?
-      ORDER BY occurred_at ASC
-      ''',
-      [merchantId, startDateStr, endDateStr],
+    final rows = await _repository.getDebitTransactionsInRange(
+      merchantId: merchantId,
+      startDateYmd: startDateStr,
+      endDateYmd: endDateStr,
     );
 
     // Group rows by YYYY-MM-DD
-    final Map<String, List<Map<String, dynamic>>> groupedByDay = {};
+    final Map<String, List<LedgerTransactionRecord>> groupedByDay = {};
     for (final r in rows) {
-      final occ = (r['occurred_at'] as String? ?? '').trim();
+      final occ = r.occurredAt.trim();
       if (occ.length >= 10) {
         final dayKey = occ.substring(0, 10);
         groupedByDay.putIfAbsent(dayKey, () => []).add(r);
@@ -447,12 +358,13 @@ class LocalFinancialIntelligenceEngine {
       final categoryCounts = <String, int>{};
 
       for (final r in dayRows) {
-        final paise = r['amount_minor_units'] as int? ?? 0;
+        final paise = r.amountMinorUnits;
         dayTotalPaise += paise;
 
-        final cp = r['counterparty_name'] as String?;
-        final desc = r['description'] as String?;
-        final catResult = CategoryEngine.categorize(merchant: cp, description: desc);
+        final catResult = CategoryEngine.categorize(
+          merchant: r.counterpartyName,
+          description: r.description,
+        );
         categoryCounts[catResult.category] = (categoryCounts[catResult.category] ?? 0) + paise;
       }
 
@@ -502,28 +414,21 @@ class LocalFinancialIntelligenceEngine {
     final startStr = monday.toIso8601String().substring(0, 10);
     final endStr = sunday.toIso8601String().substring(0, 10);
 
-    final driver = _dbService.driver;
-    if (driver != null) {
-      final rows = await driver.query(
-        '''
-        SELECT amount_minor_units, counterparty_name, description
-        FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
-        WHERE merchant_id = ?
-          AND transaction_type IN ('DEBIT', 'MONEY_OUT')
-          AND substr(occurred_at, 1, 10) >= ? AND substr(occurred_at, 1, 10) <= ?
-        ''',
-        [merchantId, startStr, endStr],
+    final rows = await _repository.getDebitTransactionsInRange(
+      merchantId: merchantId,
+      startDateYmd: startStr,
+      endDateYmd: endStr,
+    );
+
+    for (final r in rows) {
+      final paise = r.amountMinorUnits;
+      totalPaise += paise;
+
+      final catResult = CategoryEngine.categorize(
+        merchant: r.counterpartyName,
+        description: r.description,
       );
-
-      for (final r in rows) {
-        final paise = r['amount_minor_units'] as int? ?? 0;
-        totalPaise += paise;
-
-        final cp = r['counterparty_name'] as String?;
-        final desc = r['description'] as String?;
-        final catResult = CategoryEngine.categorize(merchant: cp, description: desc);
-        categoryTotals[catResult.category] = (categoryTotals[catResult.category] ?? 0) + paise;
-      }
+      categoryTotals[catResult.category] = (categoryTotals[catResult.category] ?? 0) + paise;
     }
 
     final avgDaily = dayPoints.isNotEmpty ? (totalPaise ~/ dayPoints.length) : 0;
@@ -544,27 +449,19 @@ class LocalFinancialIntelligenceEngine {
     required String merchantId,
     int days = 30,
   }) async {
-    final driver = _dbService.driver;
-    if (driver == null) return {};
-
     final cutoff = DateTime.now().subtract(Duration(days: days)).toIso8601String().substring(0, 10);
-    final rows = await driver.query(
-      '''
-      SELECT amount_minor_units, counterparty_name, description
-      FROM ${LocalDatabaseSchema.tableCanonicalTransactions}
-      WHERE merchant_id = ?
-        AND transaction_type IN ('DEBIT', 'MONEY_OUT')
-        AND substr(occurred_at, 1, 10) >= ?
-      ''',
-      [merchantId, cutoff],
+    final rows = await _repository.getDebitTransactionsSince(
+      merchantId: merchantId,
+      sinceDateYmd: cutoff,
     );
 
     final distribution = <String, int>{};
     for (final r in rows) {
-      final paise = r['amount_minor_units'] as int? ?? 0;
-      final cp = r['counterparty_name'] as String?;
-      final desc = r['description'] as String?;
-      final cat = CategoryEngine.categorize(merchant: cp, description: desc).category;
+      final paise = r.amountMinorUnits;
+      final cat = CategoryEngine.categorize(
+        merchant: r.counterpartyName,
+        description: r.description,
+      ).category;
       distribution[cat] = (distribution[cat] ?? 0) + paise;
     }
 

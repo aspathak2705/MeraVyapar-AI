@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/features/transactions/domain/category_engine.dart';
 import 'package:frontend/core/database/local_database_service.dart';
+import 'package:frontend/features/intelligence/data/local_financial_intelligence_repository.dart';
 import 'package:frontend/features/intelligence/domain/local_financial_intelligence_engine.dart';
 
 class MockExpenseDatabaseDriver implements LocalDatabaseDriver {
@@ -190,7 +191,9 @@ void main() {
       LocalDatabaseService.instance.reset();
       await LocalDatabaseService.instance.initialize(customDriver: mockDriver);
 
-      final engine = LocalFinancialIntelligenceEngine();
+      final engine = LocalFinancialIntelligenceEngine(
+        repository: LocalFinancialIntelligenceRepository(),
+      );
       final refDate = DateTime(2026, 11, 28, 20, 0);
 
       final dailyPoints = await engine.getDailyExpensePoints(
@@ -252,7 +255,9 @@ void main() {
       LocalDatabaseService.instance.reset();
       await LocalDatabaseService.instance.initialize(customDriver: mockDriver);
 
-      final engine = LocalFinancialIntelligenceEngine();
+      final engine = LocalFinancialIntelligenceEngine(
+        repository: LocalFinancialIntelligenceRepository(),
+      );
       final weekly = await engine.getWeeklyExpenseBreakdown(
         merchantId: merchantId,
         referenceDate: refDate,
