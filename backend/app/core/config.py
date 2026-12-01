@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     SUPABASE_PUBLISHABLE_KEY: Optional[str] = None
     SUPABASE_JWT_SECRET: str = "dev-secret-change-in-production-min-32-chars!!"
 
+    # Internal ingestion (explicit, secure-by-default)
+    INTERNAL_INGEST_API_KEY: Optional[str] = None
+    ALLOW_INSECURE_INTERNAL_INGEST: bool = False
+
     # Redis
     REDIS_URL: Optional[str] = "redis://localhost:6379/0"
 

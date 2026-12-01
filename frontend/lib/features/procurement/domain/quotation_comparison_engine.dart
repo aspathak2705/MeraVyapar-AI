@@ -112,6 +112,7 @@ class QuotationComparisonEngine {
     String? productName,
     String? requiredUnit,
     String? requiredSpecification,
+    double? requiredQuantity,
     Map<String, SupplierMemoryModel>? supplierMemories,
     ProcurementLearningPreferenceModel? learningPreferences,
   }) {
@@ -202,9 +203,18 @@ class QuotationComparisonEngine {
     }
 
     // Determine minimum landed cost and fastest delivery days among unit-compatible quotes
-    final comparableQuotes = unitMismatchExists
-        ? quotes.where((q) => normalizeUnit(q.unit) == firstUnit).toList()
-        : quotes;
+    bool qtyMatches(SupplierQuotationModel q) =>
+        requiredQuantity == null || (q.quantity - requiredQuantity).abs() < 1e-6;
+
+    // Only quotes with the requested unit AND quantity are directly price-comparable.
+    var comparableQuotes = quotes
+        .where((q) => normalizeUnit(q.unit) == firstUnit && qtyMatches(q))
+        .toList();
+    if (comparableQuotes.isEmpty) {
+      comparableQuotes = unitMismatchExists
+          ? quotes.where((q) => normalizeUnit(q.unit) == firstUnit).toList()
+          : quotes;
+    }
 
     final minCost = comparableQuotes.isNotEmpty
         ? comparableQuotes.map((q) => q.totalLandedCostMinorUnits).reduce((a, b) => a < b ? a : b)
@@ -218,7 +228,7 @@ class QuotationComparisonEngine {
 
     for (final q in quotes) {
       final isUnitOk = normalizeUnit(q.unit) == firstUnit;
-      final isLowest = isUnitOk && (q.totalLandedCostMinorUnits == minCost);
+      final isLowest = isUnitOk && qtyMatches(q) && (q.totalLandedCostMinorUnits == minCost);
       final isFastest = q.deliveryDays == minDelivery;
 
       if (isLowest && lowestPriceId == null) lowestPriceId = q.id;
@@ -257,6 +267,9 @@ class QuotationComparisonEngine {
       }
 
       // Check missing fields / warnings
+      if (!qtyMatches(q)) {
+        warnings.add('Quantity mismatch: quoted ${q.quantity} vs requested $requiredQuantity. Total cost is not directly comparable.');
+      }
       if (!isUnitOk) {
         warnings.add('Unit mismatch: quoted in "${q.unit}" vs expected "$firstUnit". Normalize before purchase.');
       }

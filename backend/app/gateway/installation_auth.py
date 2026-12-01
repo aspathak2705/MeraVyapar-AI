@@ -109,6 +109,13 @@ def verify_installation_request(
     if settings.ENVIRONMENT == "development" and len(token) >= 16:
         return AuthenticatedInstallation(installation_id=token, is_enrolled=False)
 
+    # Anything else is unauthorized (never fall through and return None).
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or missing gateway token."
+    )
+
+
 def verify_internal_ingest_key(
     x_ingest_key: Optional[str] = Header(None, alias="X-Internal-Ingest-Key"),
     authorization: Optional[str] = Header(None, alias="Authorization"),

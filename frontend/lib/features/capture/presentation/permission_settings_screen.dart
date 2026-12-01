@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../capture/data/device_evidence_capture.dart';
 import '../domain/sms_service.dart';
+import '../../backup/presentation/backup_restore_card.dart';
 
 class PermissionSettingsScreen extends StatefulWidget {
   final VoidCallback? onBack;
+  final String merchantId;
 
-  const PermissionSettingsScreen({super.key, this.onBack});
+  const PermissionSettingsScreen({super.key, this.onBack, required this.merchantId});
 
   @override
   State<PermissionSettingsScreen> createState() => _PermissionSettingsScreenState();
@@ -143,16 +145,6 @@ class _PermissionSettingsScreenState extends State<PermissionSettingsScreen> {
 
                     const SizedBox(height: 12),
 
-                    // 4. Internet Connectivity
-                    _buildConnectivityTile(
-                      icon: Icons.wifi,
-                      title: 'Internet Connectivity',
-                      description: 'Used solely for optional cloud gateway sync. Offline core ledger works 100% without internet.',
-                      status: _statuses['INTERNET'] ?? PermissionLifecycleStatus.denied,
-                    ),
-
-                    const SizedBox(height: 12),
-
                     // 5. SMS Permission Policy Status
                     _buildSmsPolicyTile(),
 
@@ -160,6 +152,8 @@ class _PermissionSettingsScreenState extends State<PermissionSettingsScreen> {
 
                     // 6. Encrypted Backup File Access
                     _buildBackupAccessTile(),
+                    const SizedBox(height: 12),
+                    BackupRestoreCard(merchantId: widget.merchantId),
 
 
                     const SizedBox(height: 24),
@@ -288,62 +282,6 @@ class _PermissionSettingsScreenState extends State<PermissionSettingsScreen> {
                     ),
                 ],
               ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildConnectivityTile({
-    required IconData icon,
-    required String title,
-    required String description,
-    required PermissionLifecycleStatus status,
-  }) {
-    final isOnline = status == PermissionLifecycleStatus.granted;
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0xFFE2E8F0)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: isOnline ? const Color(0xFF16A34A) : const Color(0xFF64748B), size: 22),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: isOnline ? const Color(0xFFDCFCE7) : const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    isOnline ? 'Online' : 'Offline Mode',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: isOnline ? const Color(0xFF166534) : const Color(0xFF64748B),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              description,
-              style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), height: 1.35),
-            ),
           ],
         ),
       ),

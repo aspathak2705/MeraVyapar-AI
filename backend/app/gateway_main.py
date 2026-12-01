@@ -25,8 +25,8 @@ app = FastAPI(
     title=f"{settings.PROJECT_NAME} — Stateless Gateway",
     openapi_url=f"{settings.API_V1_STR}/openapi.json",
     lifespan=gateway_lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url=None if settings.ENVIRONMENT == "production" else "/docs",
+    redoc_url=None if settings.ENVIRONMENT == "production" else "/redoc",
 )
 
 # Request correlation middleware

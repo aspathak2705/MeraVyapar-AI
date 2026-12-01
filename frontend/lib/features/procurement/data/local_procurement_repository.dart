@@ -573,47 +573,45 @@ class LocalProcurementRepository {
     final driver = _dbService.driver;
     if (driver == null) throw StateError('Local database driver not initialized');
 
-    // Inspect existing PO status to prevent duplicate outcome learning triggers
-    final existingPoRows = await driver.query(
-      '''
-      SELECT delivery_status, quality_status FROM ${LocalDatabaseSchema.tablePurchaseOrders}
-      WHERE id = ? AND merchant_id = ?
-      ''',
-      [purchaseOrderId, merchantId],
-    );
-    final isFirstOutcome = existingPoRows.isNotEmpty &&
-        (existingPoRows.first['delivery_status'] == 'PENDING');
+    // Only a real, verified outcome may be recorded (never the PENDING placeholder).
+    if (deliveryStatus.trim().isEmpty || deliveryStatus == 'PENDING') {
+      throw ArgumentError('A verified delivery outcome is required');
+    }
 
     final now = (deliveredAt ?? DateTime.now()).toUtc();
-    await driver.execute(
-      '''
-      UPDATE ${LocalDatabaseSchema.tablePurchaseOrders}
-      SET delivery_status = ?, quality_status = ?, delivered_at = ?
-      WHERE id = ? AND merchant_id = ?
-      ''',
-      [
-        deliveryStatus,
-        qualityStatus,
-        now.toIso8601String(),
-        purchaseOrderId,
-        merchantId,
-      ],
-    );
+    var isFirstOutcome = false;
 
-    // Update learning records if linked to this PO
-    await driver.execute(
-      '''
-      UPDATE ${LocalDatabaseSchema.tableProcurementLearningRecords}
-      SET actual_outcome_status = ?, updated_at = ?
-      WHERE purchase_order_id = ? AND merchant_id = ?
-      ''',
-      [
-        '$deliveryStatus|$qualityStatus',
-        now.toIso8601String(),
-        purchaseOrderId,
-        merchantId,
-      ],
-    );
+    // Check + update in one transaction so a double submit cannot count twice.
+    await driver.transaction((txn) async {
+      final existingPoRows = await txn.query(
+        '''
+        SELECT delivery_status FROM ${LocalDatabaseSchema.tablePurchaseOrders}
+        WHERE id = ? AND merchant_id = ?
+        ''',
+        [purchaseOrderId, merchantId],
+      );
+      if (existingPoRows.isEmpty) throw StateError('Purchase order not found: $purchaseOrderId');
+      isFirstOutcome = existingPoRows.first['delivery_status'] == 'PENDING';
+
+      await txn.execute(
+        '''
+        UPDATE ${LocalDatabaseSchema.tablePurchaseOrders}
+        SET delivery_status = ?, quality_status = ?, delivered_at = ?
+        WHERE id = ? AND merchant_id = ?
+        ''',
+        [deliveryStatus, qualityStatus, now.toIso8601String(), purchaseOrderId, merchantId],
+      );
+
+      // Update learning records if linked to this PO
+      await txn.execute(
+        '''
+        UPDATE ${LocalDatabaseSchema.tableProcurementLearningRecords}
+        SET actual_outcome_status = ?, updated_at = ?
+        WHERE purchase_order_id = ? AND merchant_id = ?
+        ''',
+        ['$deliveryStatus|$qualityStatus', now.toIso8601String(), purchaseOrderId, merchantId],
+      );
+    });
 
     // Adapt local learning weights only for genuine first-time completed outcome
     if (isFirstOutcome) {

@@ -16,7 +16,7 @@ subprojects {
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
 subprojects {
-    if (project.name == "telephony") {
+    if (project.name in listOf("telephony", "file_picker", "share_plus")) {
         project.afterEvaluate {
             val androidExt = project.extensions.findByName("android") as? com.android.build.gradle.LibraryExtension
             androidExt?.compileSdk = 36

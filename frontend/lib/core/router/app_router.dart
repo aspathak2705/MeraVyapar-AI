@@ -736,6 +736,7 @@ class _AppRouterState extends ConsumerState<AppRouter>
       case '/settings/permissions':
         return PermissionSettingsScreen(
           onBack: _popRoute,
+          merchantId: merchantId,
         );
 
       case '/settings/profile':

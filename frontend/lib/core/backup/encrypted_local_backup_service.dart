@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
+import 'package:cryptography/cryptography.dart' as cg;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:uuid/uuid.dart';
 import '../database/local_database_service.dart';
 import '../database/local_database_schema.dart';
 
@@ -64,11 +64,12 @@ class BackupPackageResult {
 }
 
 /// Production-grade authenticated backup and crash-recoverable restore service.
-/// Uses independent encryption and MAC keys derived via PBKDF2-HMAC-SHA256 (60,000 rounds)
-/// with standard encrypt-then-MAC (EtM) authentication over nonce, version, and ciphertext.
+/// Uses AES-256-GCM (vetted AEAD) with a key derived via PBKDF2-HMAC-SHA256 (600,000 rounds).
+/// The container header is bound as additional authenticated data.
 class EncryptedLocalBackupService {
-  static const int currentBackupVersion = 3; // EtM authenticated container format
-  static const int pbkdf2Iterations = 60000;
+  static const int currentBackupVersion = 4; // AES-256-GCM authenticated container
+  static const int pbkdf2Iterations = 600000;
+  static const String backupFormat = 'MERAVYAPAR_ENCRYPTED_BACKUP_V4';
 
   final LocalDatabaseService _dbService;
 
@@ -202,28 +203,27 @@ class EncryptedLocalBackupService {
       };
       final plaintext = utf8.encode(jsonEncode(packageMap));
 
-      // 5. Independent Key Derivation (Encryption Key & MAC Key)
-      final salt = const Uuid().v4();
-      final nonceBytes = _generateSecureRandomBytes(16);
-      final nonceHex = _bytesToHex(nonceBytes);
-
-      final derivedMaster = _deriveKey(passphrase, salt, pbkdf2Iterations);
-      final encKey = Hmac(sha256, derivedMaster).convert(utf8.encode('ENC_KEY_V3')).bytes;
-      final macKey = Hmac(sha256, derivedMaster).convert(utf8.encode('MAC_KEY_V3')).bytes;
-
-      // 6. Encrypt-then-MAC with counter keystream and nonce
-      final ciphertext = _ctrCipher(plaintext, encKey, nonceBytes);
-      final aad = utf8.encode('MERAVYAPAR_ENCRYPTED_BACKUP_V3:$currentBackupVersion:$salt:$nonceHex');
-      final authTag = Hmac(sha256, macKey).convert([...aad, ...ciphertext]).toString();
+      // 5. AES-256-GCM with a fresh random salt and 96-bit nonce
+      final saltBytes = _generateSecureRandomBytes(16);
+      final nonceBytes = _generateSecureRandomBytes(12);
+      final key = await _deriveKey(passphrase, saltBytes, pbkdf2Iterations);
+      final aad = _aad(base64Encode(saltBytes));
+      final box = await cg.AesGcm.with256bits().encrypt(
+        plaintext,
+        secretKey: key,
+        nonce: nonceBytes,
+        aad: aad,
+      );
 
       final container = {
-        'format': 'MERAVYAPAR_ENCRYPTED_BACKUP_V3',
+        'format': backupFormat,
         'version': currentBackupVersion,
-        'salt': salt,
-        'nonce': nonceHex,
+        'kdf': 'PBKDF2-HMAC-SHA256',
         'iterations': pbkdf2Iterations,
-        'payload_b64': base64Encode(ciphertext),
-        'auth_tag': authTag,
+        'salt_b64': base64Encode(saltBytes),
+        'nonce_b64': base64Encode(nonceBytes),
+        'payload_b64': base64Encode(box.cipherText),
+        'mac_b64': base64Encode(box.mac.bytes),
       };
 
       final backupFilename = 'meravyapar_backup_${DateTime.now().millisecondsSinceEpoch}.mvbak';
@@ -262,41 +262,39 @@ class EncryptedLocalBackupService {
 
       final content = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       final format = content['format'] as String?;
-      if (format != 'MERAVYAPAR_ENCRYPTED_BACKUP_V3') {
+      if (format != backupFormat) {
         return const BackupPackageResult(
           success: false,
           errorMessage: 'Unsupported backup format: archive is from a deprecated or invalid version',
         );
       }
 
-      final salt = content['salt'] as String;
+      final saltB64 = content['salt_b64'] as String;
+      final saltBytes = base64Decode(saltB64);
       final iterations = content['iterations'] as int;
       // The file is untrusted: bound the work factor so a crafted value cannot hang the device.
-      if (iterations < 1 || iterations > 2000000) {
+      if (iterations < 100000 || iterations > 2000000) {
         return const BackupPackageResult(success: false, errorMessage: 'Invalid backup key-derivation parameters');
       }
-      final ciphertext = base64Decode(content['payload_b64'] as String);
-      final authTag = content['auth_tag'] as String;
-      final nonceHex = content['nonce'] as String;
-      final nonceBytes = _hexToBytes(nonceHex);
+      final key = await _deriveKey(passphrase, saltBytes, iterations);
 
-      // Verify Authenticated Data (EtM verification before any decryption)
-      final derivedMaster = _deriveKey(passphrase, salt, iterations);
-      final encKey = Hmac(sha256, derivedMaster).convert(utf8.encode('ENC_KEY_V3')).bytes;
-      final macKey = Hmac(sha256, derivedMaster).convert(utf8.encode('MAC_KEY_V3')).bytes;
-
-      final aad = utf8.encode('MERAVYAPAR_ENCRYPTED_BACKUP_V3:$currentBackupVersion:$salt:$nonceHex');
-      final computedTag = Hmac(sha256, macKey).convert([...aad, ...ciphertext]).toString();
-
-      if (!_constantTimeEquals(computedTag, authTag)) {
+      List<int> plaintext;
+      try {
+        plaintext = await cg.AesGcm.with256bits().decrypt(
+          cg.SecretBox(
+            base64Decode(content['payload_b64'] as String),
+            nonce: base64Decode(content['nonce_b64'] as String),
+            mac: cg.Mac(base64Decode(content['mac_b64'] as String)),
+          ),
+          secretKey: key,
+          aad: _aad(saltB64),
+        );
+      } on cg.SecretBoxAuthenticationError {
         return const BackupPackageResult(
           success: false,
           errorMessage: 'Authentication failed: invalid passphrase or tampered backup payload',
         );
       }
-
-      // Safe to decrypt after MAC verified
-      final plaintext = _ctrCipher(ciphertext, encKey, nonceBytes);
       final packageMap = jsonDecode(utf8.decode(plaintext)) as Map<String, dynamic>;
       final manifest = BackupManifest.fromJson(packageMap['manifest']);
 
@@ -386,6 +384,9 @@ class EncryptedLocalBackupService {
         'merchant_id': manifest.merchantId,
       }), flush: true);
 
+      // Close the live connection first: sqflite caches one handle per path and would
+      // otherwise keep serving the old (replaced) database file after the swap.
+      await _dbService.driver?.close();
       _dbService.reset();
       final liveDbPath = await LocalDatabaseService.getDatabasePath();
       final liveDb = File(liveDbPath);
@@ -425,71 +426,18 @@ class EncryptedLocalBackupService {
   }
 
   // --- Cryptographic Implementations ---
-  List<int> _deriveKey(String passphrase, String salt, int iterations) {
-    final passBytes = utf8.encode(passphrase);
-    final saltBytes = utf8.encode(salt);
-    final hmac = Hmac(sha256, passBytes);
-
-    var u = hmac.convert([...saltBytes, 0, 0, 0, 1]).bytes;
-    var result = List<int>.from(u);
-    for (int i = 1; i < iterations; i++) {
-      u = hmac.convert(u).bytes;
-      for (int k = 0; k < result.length; k++) {
-        result[k] ^= u[k];
-      }
-    }
-    return result;
+  Future<cg.SecretKey> _deriveKey(String passphrase, List<int> salt, int iterations) {
+    return cg.Pbkdf2(
+      macAlgorithm: cg.Hmac.sha256(),
+      iterations: iterations,
+      bits: 256,
+    ).deriveKeyFromPassword(password: passphrase, nonce: salt);
   }
 
-  /// CTR Keystream Cipher with explicit nonce and block counter
-  List<int> _ctrCipher(List<int> data, List<int> key, List<int> nonce) {
-    final result = List<int>.filled(data.length, 0);
-    final hmac = Hmac(sha256, key);
-    int blockIndex = 0;
-    int processed = 0;
-
-    while (processed < data.length) {
-      final counterBytes = [
-        (blockIndex >> 24) & 0xFF,
-        (blockIndex >> 16) & 0xFF,
-        (blockIndex >> 8) & 0xFF,
-        blockIndex & 0xFF,
-      ];
-      final keyBlock = hmac.convert([...nonce, ...counterBytes]).bytes;
-      final chunkSize = min(keyBlock.length, data.length - processed);
-
-      for (int i = 0; i < chunkSize; i++) {
-        result[processed + i] = data[processed + i] ^ keyBlock[i];
-      }
-
-      processed += chunkSize;
-      blockIndex++;
-    }
-
-    return result;
-  }
+  List<int> _aad(String saltB64) => utf8.encode('$backupFormat:$currentBackupVersion:$saltB64');
 
   List<int> _generateSecureRandomBytes(int length) {
     final rand = Random.secure();
     return List<int>.generate(length, (_) => rand.nextInt(256));
-  }
-
-  String _bytesToHex(List<int> bytes) => bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-
-  List<int> _hexToBytes(String hex) {
-    final result = <int>[];
-    for (int i = 0; i < hex.length; i += 2) {
-      result.add(int.parse(hex.substring(i, i + 2), radix: 16));
-    }
-    return result;
-  }
-
-  bool _constantTimeEquals(String a, String b) {
-    if (a.length != b.length) return false;
-    int diff = 0;
-    for (int i = 0; i < a.length; i++) {
-      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
-    }
-    return diff == 0;
   }
 }

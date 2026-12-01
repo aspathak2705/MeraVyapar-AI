@@ -24,8 +24,13 @@ dependencies:
   telephony: ^0.2.0
   permission_handler: ^13.0.2
   shared_preferences: ^2.5.6
+  cryptography: ^2.9.0
+  file_picker: 8.3.7
+  share_plus: ^12.0.2
 
 dev_dependencies:
+  integration_test:
+    sdk: flutter
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0

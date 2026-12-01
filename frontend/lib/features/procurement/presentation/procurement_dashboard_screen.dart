@@ -238,6 +238,7 @@ class _ProcurementDashboardScreenState extends ConsumerState<ProcurementDashboar
                           quotes,
                           requiredSpecification: req.gradeSpec,
                           requiredUnit: req.unit,
+                          requiredQuantity: req.quantity,
                           supplierMemories: memories,
                           learningPreferences: learningPrefs,
                         );
